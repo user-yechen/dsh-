@@ -1,9 +1,9 @@
 /**
- * @user-yechen/dsh-emotion-sim — Client 半身：输入框下方的状态胶囊（轴 / 链 / 开关）。
+ * dsh-emotion-sim — Client 半身：输入框下方的状态胶囊（轴 / 链 / 开关）。
  * 数据来自 Host 的 GET /emotion-sim。
  */
 window.__ModuleLoader__.load({
-  id: '@user-yechen/dsh-emotion-sim',
+  id: 'dsh-emotion-sim',
   factory(require) {
     const React = require('react')
     const h = React.createElement

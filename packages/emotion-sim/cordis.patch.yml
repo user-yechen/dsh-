@@ -2,5 +2,5 @@
 # 由 dsh 的 bundle 机制在 install_bundle 时读取，不需要手动改 profile。
 - insert:
     - id: emotion-sim
-      name: '@user-yechen/dsh-emotion-sim'
+      name: 'dsh-emotion-sim'
       config: {}

@@ -1,9 +1,8 @@
 {
-  "name": "@user-yechen/dsh-emotion-sim",
-  "version": "0.5.0",
-  "private": true,
+  "name": "dsh-emotion-sim",
+  "version": "0.6.0",
   "type": "module",
-  "description": "情感模拟：把情感做成可计算的状态与联动——对象轴、情绪轴、链、开关，以及自豪/感激/期待/安心。",
+  "description": "DSH 情感模拟插件：把情感做成可计算的状态与联动——对象轴、情绪轴、链、开关，以及自豪/感激/期待/安心。",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -11,6 +10,13 @@
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg"
+  ],
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -22,20 +28,21 @@
       ]
     }
   },
-  "files": [
-    "index.js",
-    "client.js",
-    "cordis.patch.yml",
-    "locale/*.json",
-    "icon.svg"
-  ],
-  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/user-yechen/dsh-.git",
     "directory": "packages/emotion-sim"
   },
   "homepage": "https://github.com/user-yechen/dsh-/tree/main/packages/emotion-sim",
+  "bugs": {
+    "url": "https://github.com/user-yechen/dsh-/issues"
+  },
   "keywords": [
     "dsh",
     "dsh-plugin",
@@ -44,5 +51,6 @@
     "affect",
     "agency"
   ],
-  "author": "user-yechen"
+  "author": "user-yechen",
+  "license": "MIT"
 }

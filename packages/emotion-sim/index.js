@@ -1,5 +1,5 @@
 /**
- * @user-yechen/dsh-emotion-sim — 情感模拟（轴 / 链 / 开关 / 联动）
+ * dsh-emotion-sim — 情感模拟（轴 / 链 / 开关 / 联动）
  *
  * 与《命运推演》第八章保持一致：
  *   轴   —— 喜欢↔讨厌，腻只是其中一个推手（唯一内生、无需新信息）
@@ -17,7 +17,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-export const name = '@user-yechen/dsh-emotion-sim'
+export const name = 'dsh-emotion-sim'
 export const inject = ['systemPrompt', 'tools', 'webServer']
 
 // ------------------------------------------------------------------ 工具定义
