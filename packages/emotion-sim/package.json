@@ -1,6 +1,6 @@
 {
   "name": "dsh-emotion-sim",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "type": "module",
   "description": "DSH 情感模拟插件：把情感做成可计算的状态与联动——对象轴、情绪轴、链、开关，以及自豪/感激/期待/安心。",
   "exports": {
