@@ -1,6 +1,6 @@
 # dsh- 插件合集
 
-一堆写给 [DeepSeek Harness](https://github.com/deepseek-harness)（DSH）的小插件。多数是实验性的：把某种机制做成可观测、可调参的东西，装上之后能在会话里直接看到它起作用。
+一堆写给 **DeepSeek Harness（DSH）** 的小插件。多数是实验性的：把某种机制做成可观测、可调参的东西，装上之后能在会话里直接看到它起作用。
 
 每个插件都是独立的 bundle，放在 `packages/` 下，装哪个选哪个目录即可，不需要整仓。
 
