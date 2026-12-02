@@ -1,0 +1,48 @@
+{
+  "name": "@user-yechen/dsh-emotion-sim",
+  "version": "0.5.0",
+  "private": true,
+  "type": "module",
+  "description": "情感模拟：把情感做成可计算的状态与联动——对象轴、情绪轴、链、开关，以及自豪/感激/期待/安心。",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots"
+      ]
+    }
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/user-yechen/dsh-.git",
+    "directory": "packages/emotion-sim"
+  },
+  "homepage": "https://github.com/user-yechen/dsh-/tree/main/packages/emotion-sim",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "emotion",
+    "affect",
+    "agency"
+  ],
+  "author": "user-yechen"
+}

@@ -1,0 +1,9 @@
+node_modules/
+*.log
+.DS_Store
+Thumbs.db
+
+# 插件运行期状态，不要提交
+state.json
+*.bak
+hosts.bak-*
