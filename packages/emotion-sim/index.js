@@ -602,12 +602,42 @@ function activeConstraints(top) {
   return lines.slice(0, 6)
 }
 
+const BADGE_LABEL = { switch: '换做法', rest: '提议休息', continue: '照做' }
+
+/**
+ * 对话末尾那一行的文本。固定顺序、固定小数位，方便用户跨轮比较。
+ * 只在数值真正动过之后才有意义；空状态是「平」。
+ */
+function badgeText(s) {
+  const label = s.boredom >= KNOB.boredomRef ? '闷'
+    : s.mood >= KNOB.moodPositive ? '喜'
+    : s.mood <= KNOB.moodNegative ? '丧'
+    : s.irritation >= KNOB.irritationNoTarget ? '躁'
+    : s.curiosity >= KNOB.curiosityRef ? '奇'
+    : '平'
+  const signed = (v) => (v >= 0 ? '+' : '') + Number(v).toFixed(2)
+  const parts = [
+    `〔情绪·${label}〕`,
+    `高兴 ${signed(s.mood)}`,
+    `喜欢 ${signed(s.valence)}`,
+    `腻 ${Number(s.satiation).toFixed(2)}`,
+    `无聊 ${Number(s.boredom).toFixed(2)}`,
+    `好奇 ${Number(s.curiosity).toFixed(2)}`,
+    `烦躁 ${Number(s.irritation).toFixed(2)}`,
+  ]
+  if (s.griefOpen) parts.push(`悲 开${s.griefOpen}`)
+  if (s.tendency && s.tendency !== 'continue' && s.actionName) {
+    parts.push(`倾向 ${BADGE_LABEL[s.tendency] || s.tendency}（${s.actionName}）`)
+  }
+  return parts.join(' · ')
+}
+
 function snapshot(now = Date.now()) {
   decayTo(now)
   const top = topTopic()
   const tendency = tendencyOf()
   const actionTop = topAction()
-  return {
+  const out = {
     mood: round2(state.mood),
     pride: round2(state.pride),
     gratitude: round2(state.gratitude),
@@ -640,6 +670,8 @@ function snapshot(now = Date.now()) {
     actions: Object.keys(state.actions).length,
     constraints: activeConstraints(top),
   }
+  out.badge = badgeText(out)
+  return out
 }
 
 function renderContext() {

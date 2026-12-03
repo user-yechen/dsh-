@@ -121,6 +121,31 @@ test('未设置文档位置时拦截代码写入，设置后放行', async () =>
   assert.equal(nonCode.kind, 'allow')
 })
 
+test('写代码后的提醒消息是完整的 user 消息（带 id 和 role）', async () => {
+  const { state } = await freshPlugin('remind')
+  const home = process.env.DSH_HOME
+  await state.tools.get('study_setup').execute({ path: join(home, 'notes.md') })
+
+  const injected = []
+  const listener = state.listeners.get('tools/result')[0]
+  listener({
+    name: 'write',
+    arguments: { file_path: join(home, 'a.py') },
+    agent: {
+      session: { id: 'session-remind' },
+      inject: (message) => injected.push(message),
+    },
+  }, { isError: false })
+
+  assert.equal(injected.length, 1)
+  const message = injected[0]
+  assert.equal(typeof message.id, 'string')
+  assert.ok(message.id.length > 0, '提醒消息必须有 id')
+  assert.equal(message.role, 'user', '提醒消息必须是 user 角色')
+  assert.ok(Array.isArray(message.content))
+  assert.equal(typeof message.source.kind, 'string')
+})
+
 test('study_scan 扫描代码并写入分类文档，study_add 可补说明', async () => {
   const { state } = await freshPlugin('scan')
   const home = process.env.DSH_HOME

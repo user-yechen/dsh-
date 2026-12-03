@@ -7,6 +7,7 @@
  * - 首次写代码前先让用户指定文档位置
  */
 
+import { randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, extname, join, resolve } from 'node:path'
@@ -415,11 +416,13 @@ export function apply(ctx) {
       if (now - (remindedAt.get(sessionId) || 0) < 120000) return
       remindedAt.set(sessionId, now)
       agent.inject({
+        id: randomUUID(),
+        role: 'user',
         content: [{
           type: 'text',
           text: `【学习笔记】代码文件 ${file} 已保存。完成这段编码后，请调用 study_scan 扫描它，再用 study_add 为新增或修改的函数补一句说明（做什么、怎么做、怎么用）。`,
         }],
-        source: { kind: 'dsh-code-notes' },
+        source: { kind: 'dsh-learning-notes' },
       })
     } catch {
       /* 提醒失败不影响编码 */
