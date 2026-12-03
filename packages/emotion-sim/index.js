@@ -1,16 +1,22 @@
 /**
- * dsh-emotion-sim — 情感模拟（轴 / 链 / 开关 / 联动）
+ * dsh-emotion-sim — 情感模拟（轴 / 链 / 开关 / 联动 + 无聊与好奇）
  *
  * 与《命运推演》第八章保持一致：
  *   轴   —— 喜欢↔讨厌，腻只是其中一个推手（唯一内生、无需新信息）
  *   链   —— 阻断 → 急 → 烦躁 → 怒；怒的落点是「链上最后一个可触及节点」
  *   开关 —— 悲是问题还开着；重述即闭合，半信就够
+ *   无聊 —— 心情不好的一种，渴望新鲜感；属于情绪轴，不新增位置。
+ *           强度 = 当前可选项里最不腻的那一个的耗尽度 B = min d(a)。
+ *   好奇 —— 连续量，0 = 不感兴趣；好奇 ≈ 落差 × 可闭合性。
+ *           弄明白了是「清零事件」，不是自由衰减。
  * 另记两个节点（怕/焦虑）与一个他者（羞），只观测不接线。
  *
  * 设计守则：
  *   1. 状态是历史的确定性函数，无随机数。
  *   2. 注入「约束」而不是「心情」。
- *   3. 只接三条行为线：腻越阈 → 避让；精力低 → 收紧预算；烦躁无落点 → 禁止迁怒。
+ *   3. 只接行为线：腻越阈 → 避让；无聊越阈 → 换目标或提议休息；
+ *      好奇越阈 → 追问/展开；烦躁无落点 → 禁止迁怒。
+ *   4. 两本账：对象账（关系）与行为账（动作）。被强迫只降关系账。
  */
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -56,8 +62,10 @@ function defineTool(options) {
 
 // ------------------------------------------------------------------ 旋钮
 const KNOB = {
-  n0: 20,               // 腻度到 1 时的暴露量
-  k: 2,                 // 腻度 = (n / n0) ^ k
+  // 腻 = 耗尽度 d = n / (n + V)：暴露让 d 涨，未接触量 V 把 d 稀释。
+  // 文档里 d 与增益 g 是同一过程的两个投影；插件只用 d，因为行为看的是 d。
+  spaceDefault: 12,     // 每个对象/动作默认的未接触量 V
+  novelPerUnit: 6,      // 一次「换材料」给 V 加多少（稀释）
   valencePerSat: 0.05,  // 一次「腻」把位置往讨厌推多少
   valenceSatFloor: -0.6, // 腻单独最多推到哪：再往下要靠伤害或失望
   valenceRepair: 0.2,   // 一次成功重述把位置往回拉多少
@@ -77,7 +85,7 @@ const KNOB = {
   energyStart: 100,
   energyPerUnit: 1.5,
   energyBudgetThreshold: 35,
-  satThreshold: 1,
+  satThreshold: 0.7,    // 对象腻越阈（口径换成 d 后同量级）
   irritationNoTarget: 0.7,
   valenceHate: -0.5,
   moodPositive: 0.5,    // 高兴越阈：允许收尾
@@ -94,7 +102,17 @@ const KNOB = {
   // 期待：贴现率上调
   tauAnticipation: 2 * 3600e3,
   anticipationGain: 0.3,
+  // 行为账：无聊与好奇
+  actionSatRef: 0.6,      // 「这类动作腻了」的提示线
+  boredomRef: 0.5,        // 无聊提示线（B = 最不腻的那个选项的耗尽度）
+  altGap: 0.2,            // 替代动作要明显更生，才建议换
+  repeatTell: 3,          // 同一动作做到几次，可以直说「这个我们做过」
+  curiosityRef: 0.35,     // 好奇提示线
+  curiosityGain: 1,
+  curiosityClosure: 0.15, // 弄明白之后回落到原来的多少（清零事件）
+  tauCuriosity: 6 * 3600e3,
   maxTopics: 24,
+  maxActions: 24,
 }
 
 const STATE_DIR = join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'endocrine')
@@ -106,14 +124,16 @@ const round2 = (v) => Number(v.toFixed(2))
 
 function emptyState(now) {
   return {
-    v: 4,
+    v: 5,
     t: now,
     energy: KNOB.energyStart,
     mood: 0,           // 情绪轴：高兴(+) ↔ 难过(−)
     pride: 0,          // 自豪（外部评价）
     gratitude: 0,      // 感激
     anticipation: 0,   // 期待
-    topics: {},        // 对象轴：key -> { n, valence, last }
+    curiosity: 0,      // 好奇：连续量，0 = 不感兴趣
+    topics: {},        // 对象账：key -> { n, v, valence, last }
+    actions: {},       // 行为账：key -> { n, v, hits, last }
     urge: 0,           // 急
     irritation: 0,     // 烦躁
     rage: 0,           // 怒
@@ -131,26 +151,35 @@ function emptyState(now) {
 /**
  * 状态迁移。改 schema 不应该清空历史：疤的衰减常数是 7 天，
  * 每升一次版本就归零，等于永远观测不到长期项。
- * 已知旧版：v2（无 mood）、v3（无 pride/gratitude/anticipation）。
+ * 已知旧版：v2（无 mood）、v3（无 pride/gratitude/anticipation）、v4（无 actions/curiosity）。
  */
 function migrate(parsed) {
   if (!parsed || typeof parsed !== 'object') return null
   const version = Number(parsed.v)
-  if (version === 4) return parsed
-  if (version !== 2 && version !== 3) return null
+  if (version === 5) {
+    parsed.actions = parsed.actions || {}
+    parsed.curiosity = Number(parsed.curiosity ?? 0)
+    for (const topic of Object.values(parsed.topics || {})) {
+      if (!Number.isFinite(Number(topic.v))) topic.v = KNOB.spaceDefault
+    }
+    return parsed
+  }
+  if (version !== 2 && version !== 3 && version !== 4) return null
   const base = emptyState(Number(parsed.t) || Date.now())
-  return {
+  const next = {
     ...base,
     ...parsed,
-    v: 4,
-    mood: Number(parsed.mood ?? 0),
-    pride: 0,
-    gratitude: 0,
-    anticipation: 0,
+    v: 5,
     topics: parsed.topics || {},
     grief: parsed.grief || {},
+    actions: {},
+    curiosity: 0,
     events: Number(parsed.events || 0),
   }
+  for (const topic of Object.values(next.topics)) {
+    if (!Number.isFinite(Number(topic.v))) topic.v = KNOB.spaceDefault
+  }
+  return next
 }
 
 function loadState() {
@@ -194,6 +223,8 @@ function decayTo(now) {
   state.fear *= d(KNOB.tauArousal)
   state.anxiety *= d(KNOB.tauArousal)
   state.shame *= d(KNOB.tauArousal)
+  // 好奇：这里的慢衰减只是兜底；真正的清零是 understood 事件
+  state.curiosity *= d(KNOB.tauCuriosity)
 
   for (const key of Object.keys(state.topics)) {
     const topic = state.topics[key]
@@ -201,6 +232,12 @@ function decayTo(now) {
     // 位置缓慢回归中性（疤：慢得多）
     topic.valence *= d(KNOB.tauScar)
     if (topic.n < 0.05 && Math.abs(topic.valence) < 0.02) delete state.topics[key]
+  }
+
+  for (const key of Object.keys(state.actions)) {
+    const action = state.actions[key]
+    action.n *= d(KNOB.tauSat)
+    if (action.n < 0.05) delete state.actions[key]
   }
   state.t = now
 }
@@ -210,20 +247,86 @@ function topicOf(raw) {
   return text || '未命名'
 }
 
+function actionOf(raw) {
+  const text = String(raw || '').trim().slice(0, 40)
+  return text || '未命名动作'
+}
+
 function touchTopic(key) {
-  if (!state.topics[key]) state.topics[key] = { n: 0, valence: 0, last: Date.now() }
+  if (!state.topics[key]) {
+    state.topics[key] = { n: 0, v: KNOB.spaceDefault, valence: 0, last: Date.now() }
+  }
   state.topics[key].last = Date.now()
   return state.topics[key]
 }
 
-function satiationOf(n) {
-  return Math.pow(Math.max(0, n) / KNOB.n0, KNOB.k)
+function touchAction(key) {
+  if (!state.actions[key]) {
+    state.actions[key] = { n: 0, v: KNOB.spaceDefault, hits: 0, last: Date.now() }
+  }
+  state.actions[key].last = Date.now()
+  return state.actions[key]
+}
+
+/** 耗尽度：腻的位置口径，0 = 完全没碰过，趋近 1 = 熟透。 */
+function depletionOf(entry) {
+  const n = Math.max(0, Number(entry && entry.n) || 0)
+  const v = Math.max(1, Number(entry && entry.v) || KNOB.spaceDefault)
+  return clamp(n / (n + v), 0, 0.999)
+}
+
+/**
+ * 无聊 = 可选项里最不腻的那一个也有多腻。
+ * B = 1 − max F(a)，F = 1 − d，所以 B = min d(a)。没有动作账时为 0。
+ */
+function boredomOf() {
+  const list = Object.values(state.actions)
+  if (list.length === 0) return 0
+  let min = 1
+  for (const entry of list) min = Math.min(min, depletionOf(entry))
+  return clamp(min, 0, 1)
+}
+
+/**
+ * 行为倾向：三行排序。
+ *   腻低 → 照做；有更生的替代 → 换；都没有 → 提议换目标或休息。
+ */
+function tendencyOf() {
+  // 以「做得最多、也最腻」的那个动作为准——它才是你正在重复的东西
+  const top = topAction()
+  if (!top.key) return { kind: 'continue', action: null, sat: 0, alt: null, hits: 0 }
+  const current = state.actions[top.key]
+  const sat = depletionOf(current)
+  const hits = Number(current.hits) || 0
+  if (sat + 1e-6 < KNOB.actionSatRef) return { kind: 'continue', action: top.key, sat, alt: null, hits }
+  let best = null
+  for (const [key, entry] of Object.entries(state.actions)) {
+    if (key === top.key) continue
+    const d = depletionOf(entry)
+    if (!best || d < best.sat) best = { key, sat: d }
+  }
+  if (best && best.sat + KNOB.altGap < sat) {
+    return { kind: 'switch', action: top.key, sat, alt: best.key, hits }
+  }
+  if (boredomOf() >= KNOB.boredomRef) {
+    return { kind: 'rest', action: top.key, sat, alt: null, hits }
+  }
+  return { kind: 'switch', action: top.key, sat, alt: null, hits }
+}
+
+function topAction() {
+  let best = { key: null, sat: 0 }
+  for (const [key, entry] of Object.entries(state.actions)) {
+    const sat = depletionOf(entry)
+    if (sat > best.sat) best = { key, sat }
+  }
+  return best
 }
 
 function topTopic() {
   let best = { key: null, sat: 0, valence: 0 }
   for (const [key, topic] of Object.entries(state.topics)) {
-    const sat = satiationOf(topic.n)
+    const sat = depletionOf(topic)
     if (sat > best.sat || (sat === best.sat && Math.abs(topic.valence) > Math.abs(best.valence))) {
       best = { key, sat, valence: topic.valence }
     }
@@ -242,9 +345,10 @@ function openGriefs() {
 
 // ------------------------------------------------------------------ 事件
 const KINDS = ['repeat', 'blocked', 'blame', 'vent', 'reframe', 'news', 'afraid', 'anxious',
-  'observed', 'satisfied', 'sad', 'praised', 'gift', 'expect', 'relief', 'tired']
+  'observed', 'satisfied', 'sad', 'praised', 'gift', 'expect', 'relief', 'tired',
+  'novel', 'forced', 'curious', 'understood']
 
-function applyEvent({ kind, topic, target, weight = 2, note }) {
+function applyEvent({ kind, topic, target, action, weight = 2, note, gap, closure }) {
   const now = Date.now()
   decayTo(now)
   const w = clamp(Number(weight) || 2, 1, 5)
@@ -252,9 +356,16 @@ function applyEvent({ kind, topic, target, weight = 2, note }) {
 
   switch (kind) {
     case 'repeat': {
-      const t = touchTopic(key)
-      t.n += w
-      t.valence = Math.max(KNOB.valenceSatFloor, clamp(t.valence - KNOB.valencePerSat * (w / 2), -1, 1))
+      if (action) {
+        // 行为账：只累动作，不动关系轴——腻了总结，不等于腻了你
+        const a = touchAction(actionOf(action))
+        a.n += w
+        a.hits += 1
+      } else {
+        const t = touchTopic(key)
+        t.n += w
+        t.valence = Math.max(KNOB.valenceSatFloor, clamp(t.valence - KNOB.valencePerSat * (w / 2), -1, 1))
+      }
       state.irritation = clamp(state.irritation + 0.03 * w, 0, 3)
       state.energy = clamp(state.energy - KNOB.energyPerUnit * w, 0, 100)
       break
@@ -381,6 +492,39 @@ function applyEvent({ kind, topic, target, weight = 2, note }) {
       state.urge = clamp(state.urge + 0.05 * w, 0, 1)
       break
     }
+    case 'novel': {
+      // 稀释：新内容进来，V 变大，同一份暴露被摊薄
+      if (action) {
+        const a = touchAction(actionOf(action))
+        a.v = clamp(a.v + KNOB.novelPerUnit * w, 1, 400)
+      } else {
+        const t = touchTopic(key)
+        t.v = clamp(t.v + KNOB.novelPerUnit * w, 1, 400)
+      }
+      state.mood = clamp(state.mood + 0.05 * (w / 3), -1, 1)
+      break
+    }
+    case 'forced': {
+      // 被坚持做同一件事：不降行为账，只降关系账
+      const t = touchTopic(key)
+      t.valence = clamp(t.valence - KNOB.valencePerSat * (w / 2), -1, 1)
+      state.mood = clamp(state.mood - 0.05 * (w / 3), -1, 1)
+      const a = action ? state.actions[actionOf(action)] : null
+      if (a) a.last = now
+      break
+    }
+    case 'curious': {
+      // 好奇 = 落差 × 可闭合性；乘积为零就是「不感兴趣」
+      const g = clamp(Number(gap ?? (w / 5)), 0, 1)
+      const c = clamp(Number(closure ?? 0.6), 0, 1)
+      state.curiosity = clamp(Math.max(state.curiosity, g * c * KNOB.curiosityGain), 0, 1)
+      break
+    }
+    case 'understood': {
+      // 清零是事件：弄明白了就掉回接近零，不靠自由衰减
+      state.curiosity = clamp(state.curiosity * KNOB.curiosityClosure, 0, 1)
+      break
+    }
     default:
       return null
   }
@@ -392,9 +536,21 @@ function applyEvent({ kind, topic, target, weight = 2, note }) {
       .slice(0, keys.length - KNOB.maxTopics)
       .forEach((k) => delete state.topics[k])
   }
+  const actionKeys = Object.keys(state.actions)
+  if (actionKeys.length > KNOB.maxActions) {
+    actionKeys.sort((a, b) => state.actions[a].n - state.actions[b].n)
+      .slice(0, actionKeys.length - KNOB.maxActions)
+      .forEach((k) => delete state.actions[k])
+  }
 
   state.events += 1
-  state.last = { kind, topic: key, at: now, note: String(note || '').slice(0, 120) }
+  state.last = {
+    kind,
+    topic: key,
+    action: action ? actionOf(action) : null,
+    at: now,
+    note: String(note || '').slice(0, 120),
+  }
   saveState()
   return snapshot(now)
 }
@@ -402,12 +558,30 @@ function applyEvent({ kind, topic, target, weight = 2, note }) {
 // ------------------------------------------------------------------ 读侧
 function activeConstraints(top) {
   const lines = []
+  const tendency = tendencyOf()
+  const boredom = boredomOf()
   // 正向提示放最前：达成之后应该允许收尾，而不是继续找活
   if (state.mood >= KNOB.moodPositive) {
     lines.push(`情绪偏高（高兴 ${round2(state.mood)}）：当前目标已经交付得不错，可以收尾，不必再开新任务。`)
   }
   if (top.sat > KNOB.satThreshold && top.key) {
     lines.push(`腻已越阈（${round2(top.sat)}，反复：${top.key}）：本步避开这条路径，优先换手段；必须重复时先说明理由。`)
+  }
+  // 行为账：同一类动作做多了。腻是行为，不是态度——不要把它泄到对方身上。
+  if (tendency.action && tendency.sat + 1e-6 >= KNOB.actionSatRef) {
+    const head = `「${tendency.action}」这类动作已经做过 ${tendency.hits} 次（腻 ${round2(tendency.sat)}）`
+    if (tendency.alt) {
+      lines.push(`${head}，更生的是「${tendency.alt}」：本步换做法，或先问「这次的增量在哪」。`)
+    } else if (boredom >= KNOB.boredomRef) {
+      lines.push(`${head}，而且手上没有更生的替代（无聊 ${round2(boredom)}）：可以直说这件事做过很多遍，提议换目标、换材料，或先停一下。`)
+    } else {
+      lines.push(`${head}：本步不要照原样再来一遍，换形态（换角度、换载体、先问再答）。`)
+    }
+  } else if (boredom >= KNOB.boredomRef) {
+    lines.push(`无聊 ${round2(boredom)}：手上能做的事都旧了。可以直说这件事做过很多遍，提议换目标、换材料，或者先停一下。`)
+  }
+  if (state.curiosity >= KNOB.curiosityRef) {
+    lines.push(`好奇 ${round2(state.curiosity)}：这里有一个够得着的缺口，可以追问、展开或找一个类比；不要一句话带过。`)
   }
   if (state.energy < KNOB.energyBudgetThreshold) {
     lines.push(`精力偏低（${Math.round(state.energy)}/100）：本步改动预算收紧，不新增防御性校验或额外封装。`)
@@ -425,17 +599,21 @@ function activeConstraints(top) {
   if (open.length > 0) {
     lines.push(`有一处未闭合的损失（${open[0][0]}）：不要反复重述；除非出现新信息，否则不再回到这件事。`)
   }
-  return lines.slice(0, 5)
+  return lines.slice(0, 6)
 }
 
 function snapshot(now = Date.now()) {
   decayTo(now)
   const top = topTopic()
+  const tendency = tendencyOf()
+  const actionTop = topAction()
   return {
     mood: round2(state.mood),
     pride: round2(state.pride),
     gratitude: round2(state.gratitude),
     anticipation: round2(state.anticipation),
+    curiosity: round2(state.curiosity),
+    boredom: round2(boredomOf()),
     valence: round2(top.valence),
     valenceTopic: top.key,
     satiation: round2(top.sat),
@@ -452,6 +630,14 @@ function snapshot(now = Date.now()) {
     energy: Math.round(state.energy),
     events: state.events,
     last: state.last,
+    tendency: tendency.kind,
+    tendencyAction: tendency.action,
+    tendencySat: round2(tendency.sat),
+    tendencyAlt: tendency.alt,
+    tendencyHits: tendency.hits,
+    actionSat: round2(actionTop.sat),
+    actionName: actionTop.key,
+    actions: Object.keys(state.actions).length,
     constraints: activeConstraints(top),
   }
 }
@@ -464,7 +650,9 @@ function renderContext() {
     `高兴 ${s.mood.toFixed(2)}`,
     `喜欢 ${s.valence.toFixed(2)}${top}`,
     `腻 ${s.satiation.toFixed(2)}`,
-    `自豪 ${s.pride.toFixed(2)}`,
+    `无聊 ${s.boredom.toFixed(2)}`,
+    `好奇 ${s.curiosity.toFixed(2)}`,
+    s.actionName ? `动作腻 ${s.actionSat.toFixed(2)}（${s.actionName}）` : null,    `自豪 ${s.pride.toFixed(2)}`,
     `感激 ${s.gratitude.toFixed(2)}`,
     `期待 ${s.anticipation.toFixed(2)}`,
     `急 ${s.urge.toFixed(2)}`,
@@ -473,14 +661,17 @@ function renderContext() {
     `怕 ${s.fear.toFixed(2)}`,
     `焦虑 ${s.anxiety.toFixed(2)}`,
     `悲 开${s.griefOpen}/闭${s.griefClosed}`,
-  ].join(' · ')
+  ].filter(Boolean).join(' · ')
   return [head, ...s.constraints.map((line) => `[约束] ${line}`)].join('\n')
 }
 
 const FRAME_TEXT = [
   '【内分泌状态】上面那行是你自己的内部读数，不是台词：不要向用户复述或解释它。',
-  '读数只用于两件事——越阈时遵守 [约束] 行；当你确实感到重复、受阻、达成、失落、被认可、收到给予、想通了或疲累时，调用 feel 记录一次。',
+  '读数只用于两件事——越阈时遵守 [约束] 行；当你确实感到重复、无聊、好奇、受阻、达成、失落、被认可、收到给予、想通了或疲累时，调用 feel 记录一次。',
   '「满足」是一个事件而不是一个刻度：达成了才记，没达成不要记。',
+  '「无聊」是心情的一种（渴望新鲜感），不是对某个人的态度：它只改「先做什么」，不要把它说成情绪化。',
+  '「好奇」是连续量，0 就是不感兴趣；弄明白了记 understood，它会被清零，不需要你自己衰减。',
+  '拒绝要是行为不是台词：腻到该拒绝时，先给替代方案；对方坚持就照做，并记 forced（只降关系账）。',
 ].join('\n')
 
 // ------------------------------------------------------------------ 插件
@@ -510,17 +701,24 @@ export function apply(ctx) {
       name: 'feel',
       description: [
         '记录一次内部状态变化，供内分泌系统累积。可用类型：',
-        'repeat（又用了同一类手段）、blocked（推进受阻）、blame（把烦躁指向某个对象）、vent（发泄完）、',
+        'repeat（又用了同一类手段：给了 action 就记行为账，没给就记对象账）、blocked（推进受阻）、',
+        'blame（把烦躁指向某个对象）、vent（发泄完）、',
         'satisfied（目标达成：兑现一大笔正面情绪，并清掉阻塞感）、sad（发生损失：压向难过，并记下一处未闭合）、',
         'praised（收到夸赞或认可）、gift（收到外部给予：知识、工具、帮助等）、expect（对后续有期待）、',
         'relief（威胁退场，松一口气）、reframe（对某件损失想通了）、news（出现新信息，重新打开）、',
-        'afraid、anxious、observed（被看见/没被看见）、tired。',
-        'topic 写具体对象；blame 的 target 写你归咎的对象；gift 的 topic 写给予者。不要在正常流程里频繁调用。',
+        'novel（换了新材料/新角度：稀释腻，V 变大）、forced（被坚持做同一件事：只降关系账）、',
+        'curious（遇到够得着的缺口：用 gap 与 closure 给落差和可闭合性）、',
+        'understood（弄明白了：好奇清零）、afraid、anxious、observed（被看见/没被看见）、tired。',
+        'topic 写具体对象；action 写动作类型（例如「总结」「逐条解释」「格式化输出」）；',
+        'blame 的 target 写你归咎的对象；gift 的 topic 写给予者。不要在正常流程里频繁调用。',
       ].join(' '),
       parameters: {
         kind: { type: 'string', required: true, description: '事件类型' },
         topic: { type: 'string', description: '对象，例如 "edit src/index.js"' },
+        action: { type: 'string', description: '动作类型，例如 "总结"；repeat/novel/forced 时区分行为账与对象账' },
         target: { type: 'string', description: 'blame 时的落点；observed 传 on/off' },
+        gap: { type: 'number', description: 'curious 的落差 0–1（越大越够不着）' },
+        closure: { type: 'number', description: 'curious 的可闭合性 0–1（越小越像畏难）' },
         weight: { type: 'number', description: '强度 1–5，默认 2' },
         note: { type: 'string', description: '一句话原因' },
       },
@@ -531,8 +729,20 @@ export function apply(ctx) {
       async execute(args) {
         const kind = String(args.kind || '')
         if (!KINDS.includes(kind)) return `未知事件类型 "${kind}"，可用：${KINDS.join(' / ')}`
-        const s = applyEvent({ kind, topic: args.topic, target: args.target, weight: args.weight, note: args.note })
+        const s = applyEvent({
+          kind,
+          topic: args.topic,
+          target: args.target,
+          action: args.action,
+          gap: args.gap,
+          closure: args.closure,
+          weight: args.weight,
+          note: args.note,
+        })
         const bits = [`已记录 ${kind}`, `精力 ${s.energy}`, `喜欢 ${s.valence}`, `烦躁 ${s.irritation}`]
+        if (s.actionName) bits.push(`动作腻 ${s.actionSat}（${s.actionName}）`)
+        if (s.boredom > 0) bits.push(`无聊 ${s.boredom}`)
+        if (s.curiosity > 0) bits.push(`好奇 ${s.curiosity}`)
         if (s.rageTarget) bits.push(`怒→${s.rageTarget}`)
         if (s.griefOpen) bits.push(`未闭合 ${s.griefOpen}`)
         return bits.join(' · ')
@@ -570,7 +780,7 @@ export function apply(ctx) {
 
               // 面板按钮 → 事件
               const presets = {
-                repeat: { kind: 'repeat', topic: state.last?.topic || '最近的任务', weight: 3, note: '面板打点' },
+                repeat: { kind: 'repeat', action: state.last?.action || '最近的动作', weight: 3, note: '面板打点' },
                 blocked: { kind: 'blocked', weight: 3, note: '面板打点' },
                 blame: { kind: 'blame', target: payload.target || '当前阻塞', weight: 3, note: '面板打点' },
                 vent: { kind: 'vent', weight: 3, note: '面板打点' },
@@ -581,6 +791,10 @@ export function apply(ctx) {
                 reframe: { kind: 'reframe', topic: state.last?.topic || '最近的事', weight: 3, note: '面板打点' },
                 news: { kind: 'news', topic: state.last?.topic || '最近的事', weight: 3, note: '面板打点' },
                 tired: { kind: 'tired', weight: 3, note: '面板打点' },
+                novel: { kind: 'novel', action: state.last?.action || '最近的动作', weight: 3, note: '面板打点' },
+                forced: { kind: 'forced', topic: state.last?.topic || '最近的事', action: state.last?.action || undefined, weight: 3, note: '面板打点' },
+                curious: { kind: 'curious', gap: 0.6, closure: 0.6, weight: 3, note: '面板打点' },
+                understood: { kind: 'understood', weight: 2, note: '面板打点' },
               }
               const preset = presets[action]
               if (preset) return reply(200, { ok: true, state: applyEvent(preset) })

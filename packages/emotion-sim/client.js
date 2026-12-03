@@ -14,7 +14,10 @@ window.__ModuleLoader__.load({
     const DIMS = [
       { key: 'mood', label: '高兴', max: 1, signed: true },
       { key: 'valence', label: '喜欢', max: 1, signed: true },
-      { key: 'satiation', label: '腻', max: 2 },
+      { key: 'satiation', label: '腻', max: 1 },
+      { key: 'actionSat', label: '动作腻', max: 1 },
+      { key: 'boredom', label: '无聊', max: 1 },
+      { key: 'curiosity', label: '好奇', max: 1 },
       { key: 'urge', label: '急', max: 1 },
       { key: 'irritation', label: '烦躁', max: 2 },
       { key: 'rage', label: '怒', max: 2 },
@@ -24,12 +27,16 @@ window.__ModuleLoader__.load({
 
     const POKES = [
       { action: 'repeat', label: '腻了' },
+      { action: 'novel', label: '换材料' },
+      { action: 'curious', label: '好奇了' },
+      { action: 'understood', label: '明白了' },
       { action: 'blocked', label: '受阻' },
       { action: 'satisfied', label: '达成了' },
       { action: 'sad', label: '失落了' },
       { action: 'praised', label: '被夸了' },
       { action: 'gift', label: '收到东西' },
       { action: 'reframe', label: '想通了' },
+      { action: 'forced', label: '被坚持' },
       { action: 'vent', label: '骂完了' },
     ]
 
@@ -38,7 +45,10 @@ window.__ModuleLoader__.load({
       reframe: '重述', news: '新信息', afraid: '怕', anxious: '焦虑',
       observed: '被看见', satisfied: '达成', sad: '失落', tired: '疲惫',
       praised: '被认可', gift: '受赠', expect: '期待', relief: '安心',
+      novel: '换材料', forced: '被坚持', curious: '好奇', understood: '明白了',
     }
+
+    const TENDENCY_LABEL = { continue: '照做', switch: '换做法', rest: '提议休息' }
 
     async function fetchState() {
       const res = await fetch('/emotion-sim', { headers: { Accept: 'application/json' } })
@@ -117,9 +127,10 @@ window.__ModuleLoader__.load({
       const energy = state ? state.energy : null
       const mood = state ? Number(state.mood || 0) : 0
       const irritation = state ? state.irritation : 0
+      const boredom = state ? Number(state.boredom || 0) : 0
       const moodLabel = state === null
         ? '内分泌'
-        : `${mood > 0.3 ? '喜' : mood < -0.3 ? '丧' : '平'}${irritation > 0.6 ? '·躁' : ''}`
+        : `${mood > 0.3 ? '喜' : mood < -0.3 ? '丧' : '平'}${boredom > 0.5 ? '·闷' : ''}${irritation > 0.6 ? '·躁' : ''}`
 
       const shell = {
         margin: '8px auto 0',
@@ -166,7 +177,7 @@ window.__ModuleLoader__.load({
           title: '点击展开内分泌状态',
         }, [
           h('span', { key: 'dot', style: { width: 6, height: 6, borderRadius: 999, background: 'var(--dsw-alias-brand, #4b7bec)' } }),
-          h('span', { key: 'mood' }, mood),
+          h('span', { key: 'mood' }, moodLabel),
           h('span', { key: 'val', style: { opacity: 0.6, fontVariantNumeric: 'tabular-nums' } },
             energy === null ? '—' : `${energy}/100`),
         ]),
@@ -182,6 +193,8 @@ window.__ModuleLoader__.load({
               : '最近：无事件'),
             h('div', { key: 'social', style: { marginTop: 2, opacity: 0.7, fontVariantNumeric: 'tabular-nums' } },
               `自豪 ${Number(state.pride || 0).toFixed(2)} · 感激 ${Number(state.gratitude || 0).toFixed(2)} · 期待 ${Number(state.anticipation || 0).toFixed(2)} · 悲 开${state.griefOpen}/闭${state.griefClosed}`),
+            h('div', { key: 'ten', style: { marginTop: 2, opacity: 0.7 } },
+              `倾向 ${TENDENCY_LABEL[state.tendency] || state.tendency || '—'}${state.actionName ? ` · 最腻的动作 ${state.actionName}（${state.tendencyHits || 0} 次）` : ''}`),
             state.rageTarget
               ? h('div', { key: 'rage', style: { marginTop: 2, opacity: 0.8 } }, `怒指向：${state.rageTarget}`)
               : null,

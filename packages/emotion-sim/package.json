@@ -1,8 +1,8 @@
 {
   "name": "dsh-emotion-sim",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "type": "module",
-  "description": "DSH 情感模拟插件：把情感做成可计算的状态与联动——对象轴、情绪轴、链、开关，以及自豪/感激/期待/安心。",
+  "description": "DSH 情感模拟插件：把情感做成可计算的状态与联动——对象轴、情绪轴、链、开关，无聊（渴望新鲜感）与好奇（落差 × 可闭合性），以及自豪/感激/期待/安心。",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -36,12 +36,12 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/user-yechen/dsh-.git",
+    "url": "git+https://github.com/user-yechen/dsh-plugins.git",
     "directory": "packages/emotion-sim"
   },
-  "homepage": "https://github.com/user-yechen/dsh-/tree/main/packages/emotion-sim",
+  "homepage": "https://github.com/user-yechen/dsh-plugins/tree/main/packages/emotion-sim",
   "bugs": {
-    "url": "https://github.com/user-yechen/dsh-/issues"
+    "url": "https://github.com/user-yechen/dsh-plugins/issues"
   },
   "keywords": [
     "dsh",
