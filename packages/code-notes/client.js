@@ -1,17 +1,17 @@
 /**
- * dsh-code-notes — Client 半身：输入框下方的“学习笔记”胶囊与设置面板。
- * 数据来自 Host 的 /dsh-code-notes。
+ * dsh-learning-notes — Client 半身：输入框下方的“学习笔记”胶囊与设置面板。
+ * 数据来自 Host 的 /dsh-learning-notes。
  */
 
 window.__ModuleLoader__.load({
-  id: 'dsh-code-notes',
+  id: 'dsh-learning-notes',
   factory(require) {
     const React = require('react')
     const h = React.createElement
     const { useEffect, useState } = React
 
     const POLL_MS = 5000
-    const API = '/dsh-code-notes'
+    const API = '/dsh-learning-notes'
 
     async function call(method, payload) {
       const response = await fetch(API, {

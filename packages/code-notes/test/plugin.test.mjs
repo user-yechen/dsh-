@@ -93,7 +93,7 @@ test('插件注册提示词、工具、门禁与 Web 路由', async () => {
   assert.match(state.tools.get('study_add').parameters.properties.entries.items.properties.summary.description, /怎么用/)
   assert.equal(state.listeners.get('tools/pre-execute')?.length, 1)
   assert.equal(state.listeners.get('tools/result')?.length, 1)
-  assert.equal(state.routes.find((route) => route.path === '/dsh-code-notes')?.kind, 'exact')
+  assert.equal(state.routes.find((route) => route.path === '/dsh-learning-notes')?.kind, 'exact')
 })
 
 test('未设置文档位置时拦截代码写入，设置后放行', async () => {
@@ -170,7 +170,7 @@ test('阈值改动后重建文档：相似函数先合并，调 0 后出现', as
   assert.ok(doc.includes('sumList'))
   assert.ok(!doc.includes('totalList'))
 
-  const route = state.routes.find((item) => item.path === '/dsh-code-notes')
+  const route = state.routes.find((item) => item.path === '/dsh-learning-notes')
   const configured = await invoke(route, 'POST', { action: 'configure', docPath: docFile, threshold: 0 })
   assert.equal(configured.body.ok, true)
   assert.equal(configured.body.state.threshold, 0)
@@ -184,7 +184,7 @@ test('阈值改动后重建文档：相似函数先合并，调 0 后出现', as
 
 test('Web 路由 GET 返回状态，未设置时也可读取', async () => {
   const { state } = await freshPlugin('route')
-  const route = state.routes.find((item) => item.path === '/dsh-code-notes')
+  const route = state.routes.find((item) => item.path === '/dsh-learning-notes')
   const got = await invoke(route, 'GET')
   assert.equal(got.status, 200)
   assert.equal(got.body.ok, true)

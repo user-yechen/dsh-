@@ -1,5 +1,5 @@
 /**
- * dsh-code-notes — 核心逻辑：扫代码、分类型、算相似度、查重合并、生成 Markdown。
+ * dsh-learning-notes — 核心逻辑：扫代码、分类型、算相似度、查重合并、生成 Markdown。
  *
  * 这里不依赖 DSH，可单独用 Node.js 测试；index.js 只负责把它接到 Harness 上。
  */

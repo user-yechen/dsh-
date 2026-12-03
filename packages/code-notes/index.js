@@ -1,5 +1,5 @@
 /**
- * dsh-code-notes — Host 半身
+ * dsh-learning-notes — Host 半身
  *
  * 编程学习辅助：写完代码后把函数整理成一份简单的中文 Markdown 文档。
  * - 分类：自定义 / 语言内置 / 标准库 / 第三方库 / 其他
@@ -23,7 +23,7 @@ import {
   scanPaths,
 } from './core.mjs'
 
-export const name = 'dsh-code-notes'
+export const name = 'dsh-learning-notes'
 export const inject = ['systemPrompt', 'tools', 'webServer']
 
 const STATE_DIR = join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'code-notes')
@@ -204,7 +204,7 @@ function registerWebRoute(ctx) {
   ctx.effect(() => {
     const dispose = ctx.webServer.register({
       kind: 'exact',
-      path: '/dsh-code-notes',
+      path: '/dsh-learning-notes',
       handler: async (req, res) => {
         const reply = (status, body) => {
           try {
