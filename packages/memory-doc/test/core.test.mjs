@@ -5,6 +5,7 @@ import {
   CONTEXT_LIMIT,
   DOC_MARKER,
   cleanSummary,
+  evictBySource,
   evictEntries,
   localTime,
   makeEntry,
@@ -81,16 +82,45 @@ test('parseDoc 兼容旧版 5 列表格', () => {
   assert.equal(parsed[0].event, '旧事件')
   assert.equal(parsed[0].summary, '旧概括')
   assert.equal(parsed[0].kind, 'work')
+  assert.equal(parsed[0].source, '')
 })
 
-test('renderDoc 输出类型列，闲聊可解析', () => {
-  const entries = [makeEntry({ kind: 'chat', event: '日常闲聊 2026-12-03', summary: '聊了游戏', at: '2026-12-03T12:00:00.000Z' })]
+test('renderDoc 输出来源与类型列，闲聊可解析', () => {
+  const entries = [makeEntry({ kind: 'chat', source: 'session-abcdef123456', event: '日常闲聊 2026-12-03', summary: '聊了游戏', at: '2026-12-03T12:00:00.000Z' })]
   const doc = renderDoc(entries)
-  assert.match(doc, /\| 更新时间 \| 类型 \| 事件 \|/)
+  assert.match(doc, /\| 更新时间 \| 来源 \| 类型 \| 事件 \|/)
+  assert.match(doc, /\| session-abcdef123456 \|/)
   assert.match(doc, /\| 闲聊 \|/)
   const parsed = parseDoc(doc)
   assert.equal(parsed[0].kind, 'chat')
+  assert.equal(parsed[0].source, 'session-abcdef123456')
   assert.equal(parsed[0].event, '日常闲聊 2026-12-03')
+})
+
+test('同事件不同来源不合并', () => {
+  const entries = []
+  mergeEntry(entries, { event: '同一件事', summary: '来源 A', source: 'session-a', at: '2026-12-03T08:00:00.000Z' })
+  const result = mergeEntry(entries, { event: '同一件事', summary: '来源 B', source: 'session-b', at: '2026-12-03T09:00:00.000Z' })
+  assert.equal(result.action, 'added')
+  assert.equal(entries.length, 2)
+  assert.deepEqual(entries.map((entry) => entry.source).sort(), ['session-a', 'session-b'])
+})
+
+test('evictBySource 每个会话最多保留 100 条', () => {
+  const entries = []
+  for (let i = 0; i < 102; i += 1) {
+    entries.push(makeEntry({
+      event: `A-${i}`,
+      summary: `摘要 A-${i}`,
+      source: 'session-a',
+      at: new Date(Date.UTC(2026, 11, 1, 0, i)).toISOString(),
+    }))
+  }
+  entries.push(makeEntry({ event: 'B-1', summary: '摘要 B-1', source: 'session-b', at: '2026-12-03T00:00:00.000Z' }))
+  const removed = evictBySource(entries, 100)
+  assert.equal(removed.length, 2)
+  assert.equal(entries.filter((entry) => entry.source === 'session-a').length, 100)
+  assert.equal(entries.filter((entry) => entry.source === 'session-b').length, 1)
 })
 
 test('evictEntries 删除更新时间最早的一条', () => {

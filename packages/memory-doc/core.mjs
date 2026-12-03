@@ -2,10 +2,19 @@ import { randomUUID } from 'node:crypto'
 
 export const DOC_MARKER = '<!-- dsh-memory-doc:generated -->'
 export const MAX_ENTRIES = 100
+export const MAX_PER_SOURCE = 100
 export const CONTEXT_LIMIT = 60
 
 export const KINDS = ['work', 'chat', 'life', 'other']
 export const KIND_LABEL = { work: '工作', chat: '闲聊', life: '生活', other: '其他' }
+
+/** Short label for a session id; the document keeps the full id. */
+export function sourceLabel(value) {
+  const text = String(value || '')
+  if (!text) return '旧记录'
+  const clean = text.replace(/^session[-_]?/i, '')
+  return clean.length > 8 ? clean.slice(-8) : clean
+}
 
 const pad = (value) => String(value).padStart(2, '0')
 
@@ -162,6 +171,7 @@ export function normalizeEntry(raw) {
   const updatedAt = parseTime(raw.updatedAt) || at
   return {
     id: typeof raw.id === 'string' && raw.id ? raw.id : randomUUID(),
+    source: cleanText(raw.source, 120),
     kind: KINDS.includes(raw.kind) ? raw.kind : 'work',
     event,
     summary,
@@ -175,31 +185,35 @@ export function normalizeEntry(raw) {
 export function parseDoc(text) {
   const lines = String(text || '').split(/\r?\n/)
   const entries = []
-  let inTable = false
-  let hasKind = false
+  let columns = null
   for (const line of lines) {
     if (!line.trim().startsWith('|')) continue
     const cells = splitRow(line)
     if (cells.length < 4) continue
     if (cells[0] === '更新时间' || cells[0] === '时间') {
-      inTable = true
-      hasKind = cells[1] === '类型'
+      columns = {}
+      cells.forEach((cell, index) => {
+        if (cell) columns[cell] = index
+      })
       continue
     }
-    if (!inTable) continue
+    if (!columns) continue
     if (cells.every((cell) => /^:?-+:?$/.test(cell))) continue
-    const offset = hasKind ? 1 : 0
-    const updatedAt = parseTime(cells[0])
-    const kind = hasKind
-      ? (KINDS.includes(cells[1]) ? cells[1] : Object.keys(KIND_LABEL).find((key) => KIND_LABEL[key] === cells[1]) || 'work')
-      : 'work'
-    const event = cells[1 + offset]
-    const summary = cells[2 + offset]
-    const mood = cells[3 + offset]
-    const at = parseTime(cells[4 + offset] || cells[0]) || updatedAt
+    const get = (name) => (columns[name] === undefined ? '' : cells[columns[name]] || '')
+    const updatedAt = parseTime(get('更新时间') || get('时间') || cells[0])
+    const kindCell = get('类型')
+    const kind = KINDS.includes(kindCell)
+      ? kindCell
+      : Object.keys(KIND_LABEL).find((key) => KIND_LABEL[key] === kindCell) || 'work'
+    const event = get('事件')
+    const summary = get('摘要')
+    const mood = get('心情')
+    const at = parseTime(get('首次记录')) || updatedAt
     if (!updatedAt || !event || !summary) continue
+    const sourceCell = get('来源')
     entries.push({
       id: randomUUID(),
+      source: sourceCell === '旧记录' ? '' : cleanText(sourceCell, 120),
       kind,
       event: cleanEvent(event),
       summary: cleanSummary(summary),
@@ -212,12 +226,12 @@ export function parseDoc(text) {
   return entries
 }
 
-export function renderDoc(entries, { maxEntries = MAX_ENTRIES } = {}) {
+export function renderDoc(entries, { maxPerSource = MAX_PER_SOURCE } = {}) {
   const list = sortEntries(entries)
   const lines = [
     '# 长期记忆',
     '',
-    `> 由 dsh-memory-doc 维护。最多 ${maxEntries} 条；超过时删除更新时间最早的一条。`,
+    `> 由 dsh-memory-doc 维护。每个会话最多 ${maxPerSource} 条；超过时删除该会话更新时间最早的一条。`,
     '> 插件会按表格重建文档；请只读，避免手工修改被覆盖。',
     '',
     DOC_MARKER,
@@ -226,11 +240,12 @@ export function renderDoc(entries, { maxEntries = MAX_ENTRIES } = {}) {
   if (list.length === 0) {
     lines.push('（暂无记录）')
   } else {
-    lines.push('| 更新时间 | 类型 | 事件 | 摘要 | 心情 | 首次记录 |')
-    lines.push('|---|---|---|---|---|---|')
+    lines.push('| 更新时间 | 来源 | 类型 | 事件 | 摘要 | 心情 | 首次记录 |')
+    lines.push('|---|---|---|---|---|---|---|')
     for (const entry of list) {
       const kind = KIND_LABEL[entry.kind] || KIND_LABEL.work
-      lines.push(`| ${localTime(entry.updatedAt)} | ${kind} | ${escapeCell(entry.event)} | ${escapeCell(entry.summary)} | ${escapeCell(entry.mood)} | ${localTime(entry.at)} |`)
+      const source = entry.source || '旧记录'
+      lines.push(`| ${localTime(entry.updatedAt)} | ${escapeCell(source)} | ${kind} | ${escapeCell(entry.event)} | ${escapeCell(entry.summary)} | ${escapeCell(entry.mood)} | ${localTime(entry.at)} |`)
     }
   }
   lines.push('')
@@ -254,15 +269,17 @@ export function mergeEntry(entries, incoming) {
   const mood = cleanText(incoming.mood, 40)
   const importance = ['low', 'normal', 'high'].includes(incoming.importance) ? incoming.importance : 'normal'
   const requestedKind = KINDS.includes(incoming.kind) ? incoming.kind : null
+  const source = cleanText(incoming.source, 120)
 
   const target = incoming.entryId
     ? entries.find((entry) => entry.id === incoming.entryId)
-    : entries.find((entry) => sameEvent(entry.event, event))
+    : entries.find((entry) => sameEvent(entry.event, event) && (entry.source || '') === source)
 
   if (target) {
     target.summary = summary
     if (mood) target.mood = mood
     if (requestedKind) target.kind = requestedKind
+    if (source) target.source = source
     target.importance = importance
     target.updatedAt = now
     return { entries, action: 'updated', entry: target }
@@ -270,6 +287,7 @@ export function mergeEntry(entries, incoming) {
 
   const entry = {
     id: randomUUID(),
+    source,
     kind: requestedKind || 'work',
     event,
     summary,
@@ -298,7 +316,32 @@ export function evictEntries(entries, maxEntries = MAX_ENTRIES) {
   return removed
 }
 
-export function memoryContext(entries, { docPath = '', limit = CONTEXT_LIMIT } = {}) {
+/** Keep at most maxPerSource entries for each source session. */
+export function evictBySource(entries, maxPerSource = MAX_PER_SOURCE) {
+  const removed = []
+  const groups = new Map()
+  for (const entry of entries) {
+    const key = entry.source || ''
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(entry)
+  }
+  for (const group of groups.values()) {
+    if (group.length <= maxPerSource) continue
+    const ordered = [...group].sort((a, b) => (Date.parse(a.updatedAt) || 0) - (Date.parse(b.updatedAt) || 0))
+    const excess = group.length - maxPerSource
+    for (let index = 0; index < excess; index += 1) {
+      const oldest = ordered[index]
+      const position = entries.findIndex((entry) => entry.id === oldest.id)
+      if (position >= 0) {
+        entries.splice(position, 1)
+        removed.push(oldest)
+      }
+    }
+  }
+  return removed
+}
+
+export function memoryContext(entries, { docPath = '', limit = CONTEXT_LIMIT, source = '' } = {}) {
   const list = sortEntries(entries)
   if (list.length === 0) return ''
   const shown = list.slice(0, limit)
@@ -308,7 +351,10 @@ export function memoryContext(entries, { docPath = '', limit = CONTEXT_LIMIT } =
   for (const entry of shown) {
     const mood = entry.mood ? ` · 心情：${entry.mood}` : ''
     const kind = entry.kind && entry.kind !== 'work' ? `[${KIND_LABEL[entry.kind] || '其他'}] ` : ''
-    lines.push(`- ${kind}${localTime(entry.updatedAt)} · ${entry.event} · ${entry.summary}${mood}`)
+    const from = entry.source
+      ? (entry.source === source ? '' : `[${sourceLabel(entry.source)}] `)
+      : (source ? '[旧记录] ' : '')
+    lines.push(`- ${kind}${from}${localTime(entry.updatedAt)} · ${entry.event} · ${entry.summary}${mood}`)
   }
   if (list.length > shown.length) {
     lines.push(`（共 ${list.length} 条，仅显示最近 ${shown.length} 条；完整文档：${docPath || '未设置'}）`)
@@ -318,11 +364,13 @@ export function memoryContext(entries, { docPath = '', limit = CONTEXT_LIMIT } =
   return lines.join('\n')
 }
 
-export function statusText(entries, { docPath = '', loaded = false, declined = false } = {}) {
+export function statusText(entries, { docPath = '', loaded = false, declined = false, source = '' } = {}) {
   const list = sortEntries(entries)
   if (list.length === 0) {
     return `【记忆状态】文档：${docPath || '未设置'}；暂无记录。`
   }
   const session = loaded ? '已加载' : declined ? '本次会话已跳过' : '未加载'
-  return `【记忆状态】文档：${docPath}；共 ${list.length} 条；最近更新：${localTime(list[0].updatedAt)}；本次会话：${session}。`
+  const current = source ? entries.filter((entry) => entry.source === source).length : list.length
+  const count = source ? `共 ${list.length} 条（本会话 ${current} 条）` : `共 ${list.length} 条`
+  return `【记忆状态】文档：${docPath}；${count}；最近更新：${localTime(list[0].updatedAt)}；本次会话：${session}。`
 }

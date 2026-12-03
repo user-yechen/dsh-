@@ -10,7 +10,7 @@
 |---|---|---|
 | [`emotion-sim`](packages/emotion-sim) | 情感模拟：把情感做成可计算的状态与联动，每轮回复结尾显示当前情感 | 可用 |
 | [`code-notes`](packages/code-notes) | 编程学习笔记：写完代码自动整理函数清单，按类型标记、按相似度查重合并、每个函数一句话（npm：`dsh-learning-notes`） | 可用 |
-| [`memory-doc`](packages/memory-doc) | 长期记忆：工作与日常闲聊都整理成带时间戳的文档，最多 100 条，新会话按需读取 | 可用 |
+| [`memory-doc`](packages/memory-doc) | 长期记忆：工作与日常闲聊都整理成带时间戳、来源会话的文档，每个会话最多 100 条，新会话按需读取 | 可用 |
 
 ## 安装
 

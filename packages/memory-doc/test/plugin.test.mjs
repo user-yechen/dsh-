@@ -129,6 +129,16 @@ test('memory_record 新增、同事件更新、低重要性跳过', async () => 
   assert.ok(!doc.includes('重新跑一遍测试'))
 })
 
+test('memory_record 自动记录来源会话', async () => {
+  const { state, home } = await freshPlugin('source')
+  await state.tools.get('memory_record').execute({
+    event: '来源测试',
+    summary: '记录来源会话',
+  }, execFor('session-source'))
+  const doc = readFileSync(join(home, 'memory-doc', '记忆.md'), 'utf8')
+  assert.match(doc, /\| session-source \|/)
+})
+
 test('日常闲聊按 kind=chat 保留，上下文带 [闲聊]', async () => {
   const { state, home } = await freshPlugin('chat')
   const record = state.tools.get('memory_record')
@@ -339,10 +349,11 @@ test('memory_backfill commit 保留闲聊类型', async () => {
   const backfill = state.tools.get('memory_backfill')
   const result = await backfill.execute({
     mode: 'commit',
-    entries: [{ kind: 'chat', event: '日常闲聊 2026-12-02', summary: '聊了游戏和周末计划', at: '2026-12-02T20:00:00.000Z' }],
+    entries: [{ source: 'session-chat', kind: 'chat', event: '日常闲聊 2026-12-02', summary: '聊了游戏和周末计划', at: '2026-12-02T20:00:00.000Z' }],
   }, backfillExec())
   assert.match(result, /已回填 1 条/)
   const doc = readFileSync(join(home, 'memory-doc', '记忆.md'), 'utf8')
+  assert.match(doc, /\| session-chat \|/)
   assert.match(doc, /\| 闲聊 \|/)
   assert.ok(doc.includes('周末计划'))
 })
