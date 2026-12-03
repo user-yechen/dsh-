@@ -1,4 +1,4 @@
-# dsh- 插件合集
+﻿# dsh-plugins 插件合集
 
 一堆写给 **DeepSeek Harness（DSH）** 的小插件。多数是实验性的：把某种机制做成可观测、可调参的东西，装上之后能在会话里直接看到它起作用。
 
@@ -21,7 +21,7 @@
 dsh-emotion-sim
 ```
 
-可以带版本：`dsh-emotion-sim@0.6.0`。安装完成后**刷新页面**。
+可以带版本：`dsh-emotion-sim@0.7.0`。安装完成后**刷新页面**。
 
 DSH 的安装器底层是 pnpm，所以只要包在 npm 上能被解析，就能按名字装。插件更新后，在插件页对它执行一次「更新」（或卸载重装）。
 
@@ -32,7 +32,7 @@ DSH 的安装器底层是 pnpm，所以只要包在 npm 上能被解析，就能
 3. 填插件的绝对路径，例如：
 
 ```
-C:\path\to\dsh-\packages\emotion-sim
+C:\path\to\dsh-plugins\packages\emotion-sim
 ```
 
 4. 安装完成后**刷新页面**（新插件的浏览器半身需要重新加载）
