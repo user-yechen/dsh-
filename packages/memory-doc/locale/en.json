@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Memory Document",
+    "description": "Turn work and everyday chats into a timestamped Markdown memory; merge the same event, keep at most 100 entries, and load on demand in a new session."
+  }
+}

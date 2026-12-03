@@ -1,0 +1,54 @@
+{
+  "name": "dsh-memory-doc",
+  "version": "0.2.1",
+  "type": "module",
+  "description": "DSH 长期记忆插件：把工作与日常闲聊整理成一份带时间戳的 Markdown 文档，新会话按需读取；同一事件合并，最多 100 条。",
+  "scripts": {
+    "test": "node --test"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "core.mjs",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/user-yechen/dsh-plugins.git",
+    "directory": "packages/memory-doc"
+  },
+  "homepage": "https://github.com/user-yechen/dsh-plugins/tree/main/packages/memory-doc",
+  "bugs": {
+    "url": "https://github.com/user-yechen/dsh-plugins/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "memory",
+    "long-term-memory",
+    "notes"
+  ],
+  "author": "user-yechen",
+  "license": "MIT"
+}
