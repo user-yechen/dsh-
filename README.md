@@ -9,7 +9,7 @@
 | 插件 | 一句话 | 状态 |
 |---|---|---|
 | [`emotion-sim`](packages/emotion-sim) | 情感模拟：把情感做成可计算的状态与联动 | 可用 |
-| [`code-notes`](packages/code-notes) | 编程学习笔记：写完代码自动整理函数清单，按类型标记、按相似度查重合并、每个函数一句话 | 可用 |
+| [`code-notes`](packages/code-notes) | 编程学习笔记：写完代码自动整理函数清单，按类型标记、按相似度查重合并、每个函数一句话（npm：`dsh-learning-notes`） | 可用 |
 
 ## 安装
 
@@ -18,7 +18,8 @@
 侧栏 → **插件** → **添加插件**，直接填包名：
 
 ```
-dsh-emotion-sim
+dsh-emotion-sim      # 情感模拟
+dsh-learning-notes   # 编程学习笔记
 ```
 
 可以带版本：`dsh-emotion-sim@0.7.0`。安装完成后**刷新页面**。
