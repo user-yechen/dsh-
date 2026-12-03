@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="编程学习笔记">
+  <rect width="64" height="64" rx="14" fill="#1f2a44"/>
+  <path d="M16 17h13c3 0 5 2 5 5v25c0-3-2-5-5-5H16z" fill="#f4ead2"/>
+  <path d="M48 17H35c-3 0-5 2-5 5v25c0-3 2-5 5-5h13z" fill="#e5d7b8"/>
+  <path d="M32 22v25" stroke="#c9b98f" stroke-width="1.6"/>
+  <path d="M20 25h7M20 30h7M37 25h7M37 30h7" stroke="#8a7d5d" stroke-width="1.6" stroke-linecap="round"/>
+  <path d="M41 40l7-7 4 4-7 7-5 1z" fill="#7aa2ff"/>
+  <path d="M41 40l4 4" stroke="#dce7ff" stroke-width="1.2"/>
+</svg>
