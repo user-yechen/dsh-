@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Emotion Simulation",
-    "description": "Affect state and coupling: an object axis (like–dislike, satiation as one driver), a mood axis (joy–sadness, satisfaction as an event), a chain (blocked → urgency → irritation → anger), a switch (grief, closed by reframing), boredom (craving novelty), curiosity (gap × closability), plus pride, gratitude, anticipation and relief; each final reply ends with the current emotion in parentheses, e.g. (很开心)."
+    "description": "Event → appraisal → state → expression/action: 0–100 intensities, global plus per-object states, 6-hour half-life and reset on positive mood; separate rules for insults, praise, comfort, apology, gains and recognition; each final reply ends with the current emotion in parentheses."
   }
 }

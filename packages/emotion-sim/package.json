@@ -1,22 +1,27 @@
 {
   "name": "dsh-emotion-sim",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "type": "module",
-  "description": "DSH 情感模拟插件：把情感做成可计算的状态与联动——对象轴、情绪轴、链、开关，无聊（渴望新鲜感）与好奇（落差 × 可闭合性），以及自豪/感激/期待/安心；每轮回复结尾用（很开心）这样的标签显示当前情感。",
+  "description": "DSH 情感模拟插件：事件 → 评价 → 状态 → 表现/动作；0–100 强度、全局与按对象状态、6 小时半衰期、心情回正清账；每轮结尾显示当前情感。",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
+    "./model": "./model.mjs",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
   "files": [
     "index.js",
+    "model.mjs",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg"
   ],
+  "scripts": {
+    "test": "node --test"
+  },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"

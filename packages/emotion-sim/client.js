@@ -12,43 +12,49 @@ window.__ModuleLoader__.load({
     const POLL_MS = 4000
 
     const DIMS = [
-      { key: 'mood', label: '高兴', max: 1, signed: true },
-      { key: 'valence', label: '喜欢', max: 1, signed: true },
-      { key: 'satiation', label: '腻', max: 1 },
-      { key: 'actionSat', label: '动作腻', max: 1 },
-      { key: 'boredom', label: '无聊', max: 1 },
-      { key: 'curiosity', label: '好奇', max: 1 },
-      { key: 'urge', label: '急', max: 1 },
-      { key: 'irritation', label: '烦躁', max: 2 },
-      { key: 'rage', label: '怒', max: 2 },
-      { key: 'fear', label: '怕', max: 1 },
-      { key: 'anxiety', label: '焦虑', max: 1 },
+      { key: 'mood', label: '心情', max: 100, signed: true },
+      { key: 'self', label: '自我', max: 100, signed: true },
+      { key: 'anger', label: '愤怒', max: 100 },
+      { key: 'grievance', label: '委屈', max: 100 },
+      { key: 'fear', label: '害怕', max: 100 },
+      { key: 'anxiety', label: '焦虑', max: 100 },
+      { key: 'like', label: '喜欢', max: 100, signed: true },
+      { key: 'gratitude', label: '感激', max: 100 },
+      { key: 'curiosity', label: '好奇', max: 100 },
+      { key: 'boredom', label: '无聊', max: 100 },
+      { key: 'fulfillment', label: '充实', max: 100 },
+      { key: 'embarrassment', label: '尴尬', max: 100 },
     ]
 
     const POKES = [
-      { action: 'repeat', label: '腻了' },
-      { action: 'novel', label: '换材料' },
-      { action: 'curious', label: '好奇了' },
-      { action: 'understood', label: '明白了' },
+      { action: 'insult_malicious', label: '被骂(恶意)' },
+      { action: 'insult_no_malice', label: '被骂(无恶意)' },
+      { action: 'praise', label: '被夸' },
+      { action: 'sarcasm', label: '被反讽' },
+      { action: 'comfort', label: '被安慰' },
+      { action: 'apology_sincere', label: '诚恳道歉' },
+      { action: 'apology_arrogant', label: '趾高气昂' },
+      { action: 'idea', label: '想通了' },
+      { action: 'failure', label: '没做成' },
+      { action: 'recognition', label: '被认可' },
+      { action: 'not_recognized', label: '没被认可' },
       { action: 'blocked', label: '受阻' },
-      { action: 'satisfied', label: '达成了' },
-      { action: 'sad', label: '失落了' },
-      { action: 'praised', label: '被夸了' },
-      { action: 'gift', label: '收到东西' },
-      { action: 'reframe', label: '想通了' },
+      { action: 'satisfied', label: '达成' },
+      { action: 'sad', label: '失落' },
+      { action: 'repeat', label: '重复' },
+      { action: 'novel', label: '换材料' },
       { action: 'forced', label: '被坚持' },
-      { action: 'vent', label: '骂完了' },
     ]
 
     const KIND_LABEL = {
-      repeat: '腻', blocked: '受阻', blame: '迁怒', vent: '发泄',
-      reframe: '重述', news: '新信息', afraid: '怕', anxious: '焦虑',
-      observed: '被看见', satisfied: '达成', sad: '失落', tired: '疲惫',
-      praised: '被认可', gift: '受赠', expect: '期待', relief: '安心',
-      novel: '换材料', forced: '被坚持', curious: '好奇', understood: '明白了',
+      insult: '被骂', praise: '被夸', reveal_sarcasm: '点破反讽', comfort: '被安慰',
+      apology: '道歉', idea: '收获新思路', failure: '无收获', recognition: '认可',
+      repeat: '重复', novel: '换材料', blocked: '受阻', vent: '发泄', blame: '迁怒',
+      sad: '失落', reframe: '重述', satisfied: '达成', relief: '安心', praised: '被夸',
+      gift: '受赠', expect: '期待', observed: '被看见', curious: '好奇',
+      understood: '明白了', tired: '疲惫', forced: '被坚持', news: '新信息',
+      afraid: '害怕', anxious: '焦虑',
     }
-
-    const TENDENCY_LABEL = { continue: '照做', switch: '换做法', rest: '提议休息' }
 
     async function fetchState() {
       const res = await fetch('/emotion-sim', { headers: { Accept: 'application/json' } })
@@ -125,12 +131,9 @@ window.__ModuleLoader__.load({
       }
 
       const energy = state ? state.energy : null
-      const mood = state ? Number(state.mood || 0) : 0
-      const irritation = state ? state.irritation : 0
-      const boredom = state ? Number(state.boredom || 0) : 0
       const moodLabel = state === null
-        ? '内分泌'
-        : state.emotion || `${mood > 0.3 ? '喜' : mood < -0.3 ? '丧' : '平'}${boredom > 0.5 ? '·闷' : ''}${irritation > 0.6 ? '·躁' : ''}`
+        ? '情感'
+        : state.emotion || '平静'
 
       const shell = {
         margin: '8px auto 0',
@@ -174,7 +177,7 @@ window.__ModuleLoader__.load({
           key: 'cap',
           style: capsule,
           onClick: () => setOpen((v) => !v),
-          title: '点击展开内分泌状态',
+          title: '点击展开情感状态',
         }, [
           h('span', { key: 'dot', style: { width: 6, height: 6, borderRadius: 999, background: 'var(--dsw-alias-brand, #4b7bec)' } }),
           h('span', { key: 'mood' }, moodLabel),
@@ -194,11 +197,11 @@ window.__ModuleLoader__.load({
               ? `最近：${KIND_LABEL[state.last.kind] || state.last.kind}${state.last.topic ? ` · ${state.last.topic}` : ''}`
               : '最近：无事件'),
             h('div', { key: 'social', style: { marginTop: 2, opacity: 0.7, fontVariantNumeric: 'tabular-nums' } },
-              `自豪 ${Number(state.pride || 0).toFixed(2)} · 感激 ${Number(state.gratitude || 0).toFixed(2)} · 期待 ${Number(state.anticipation || 0).toFixed(2)} · 悲 开${state.griefOpen}/闭${state.griefClosed}`),
+              `愧疚 ${Number(state.guilt || 0).toFixed(2)} · 喜欢对象 ${state.likeTarget || '—'} ${Number(state.like || 0).toFixed(2)} · 害怕对象 ${state.fearTarget || '—'} ${Number(state.fear || 0).toFixed(2)}`),
             h('div', { key: 'ten', style: { marginTop: 2, opacity: 0.7 } },
-              `倾向 ${TENDENCY_LABEL[state.tendency] || state.tendency || '—'}${state.actionName ? ` · 最腻的动作 ${state.actionName}（${state.tendencyHits || 0} 次）` : ''}`),
-            state.rageTarget
-              ? h('div', { key: 'rage', style: { marginTop: 2, opacity: 0.8 } }, `怒指向：${state.rageTarget}`)
+              `表现 ${state.expression || '正常表达'}${state.angerTarget ? ` · 怒指向 ${state.angerTarget}` : ''}`),
+            state.pendingSarcasm
+              ? h('div', { key: 'sarcasm', style: { marginTop: 2, opacity: 0.8 } }, '有一句反讽还没识破')
               : null,
             state.constraints && state.constraints.length
               ? h('div', { key: 'c', style: { marginTop: 4, opacity: 0.8 } }, `约束：${state.constraints.length} 条生效`)
