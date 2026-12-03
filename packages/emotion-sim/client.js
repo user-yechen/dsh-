@@ -130,7 +130,7 @@ window.__ModuleLoader__.load({
       const boredom = state ? Number(state.boredom || 0) : 0
       const moodLabel = state === null
         ? '内分泌'
-        : `${mood > 0.3 ? '喜' : mood < -0.3 ? '丧' : '平'}${boredom > 0.5 ? '·闷' : ''}${irritation > 0.6 ? '·躁' : ''}`
+        : state.emotion || `${mood > 0.3 ? '喜' : mood < -0.3 ? '丧' : '平'}${boredom > 0.5 ? '·闷' : ''}${irritation > 0.6 ? '·躁' : ''}`
 
       const shell = {
         margin: '8px auto 0',
@@ -188,7 +188,9 @@ window.__ModuleLoader__.load({
               bar(state[d.key], d.max, d.signed),
               h('span', { key: 'v', style: num }, Number(state[d.key] || 0).toFixed(2)),
             ])),
-            h('div', { key: 'last', style: { marginTop: 6, opacity: 0.7 } }, state.last
+            h('div', { key: 'emotion', style: { marginTop: 6, opacity: 0.85 } },
+              `当前情感：${state.emotion || '—'}（回复结尾写作（${state.emotion || '—'}））`),
+            h('div', { key: 'last', style: { marginTop: 2, opacity: 0.7 } }, state.last
               ? `最近：${KIND_LABEL[state.last.kind] || state.last.kind}${state.last.topic ? ` · ${state.last.topic}` : ''}`
               : '最近：无事件'),
             h('div', { key: 'social', style: { marginTop: 2, opacity: 0.7, fontVariantNumeric: 'tabular-nums' } },

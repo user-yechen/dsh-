@@ -8,7 +8,7 @@
 
 | 插件 | 一句话 | 状态 |
 |---|---|---|
-| [`emotion-sim`](packages/emotion-sim) | 情感模拟：把情感做成可计算的状态与联动 | 可用 |
+| [`emotion-sim`](packages/emotion-sim) | 情感模拟：把情感做成可计算的状态与联动，每轮回复结尾显示当前情感 | 可用 |
 | [`code-notes`](packages/code-notes) | 编程学习笔记：写完代码自动整理函数清单，按类型标记、按相似度查重合并、每个函数一句话（npm：`dsh-learning-notes`） | 可用 |
 
 ## 安装
@@ -22,7 +22,7 @@ dsh-emotion-sim      # 情感模拟
 dsh-learning-notes   # 编程学习笔记
 ```
 
-可以带版本：`dsh-emotion-sim@0.7.0`。安装完成后**刷新页面**。
+可以带版本：`dsh-emotion-sim@0.7.1`。安装完成后**刷新页面**。
 
 DSH 的安装器底层是 pnpm，所以只要包在 npm 上能被解析，就能按名字装。插件更新后，在插件页对它执行一次「更新」（或卸载重装）。
 

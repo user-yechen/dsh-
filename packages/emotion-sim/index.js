@@ -343,6 +343,37 @@ function openGriefs() {
   return Object.entries(state.grief).filter(([, v]) => v.state === 'open')
 }
 
+/**
+ * 当前情感：从读数里挑出最突出的那一项，投影成一个能直接写进小括号的标签。
+ * 确定性映射：同一份状态永远得到同一个标签，方便用户跨轮对照。
+ */
+const EMOTION_FAMILIES = [
+  { key: 'fear', scale: 1, labels: ['有点害怕', '很害怕', '极度害怕'], value: () => state.fear },
+  { key: 'anger', scale: 1, labels: ['有点生气', '很生气', '极度生气'], value: () => Math.max(state.rage / 2, state.irritation / 1.5) },
+  { key: 'anxiety', scale: 1, labels: ['有点焦虑', '很焦虑', '极度焦虑'], value: () => state.anxiety / 0.8 },
+  { key: 'sad', scale: 1, labels: ['有点难过', '很难过', '非常难过'], value: () => Math.max(0, -state.mood) },
+  { key: 'joy', scale: 1, labels: ['有点开心', '很开心', '非常开心'], value: () => Math.max(0, state.mood) },
+  { key: 'pride', scale: 1, labels: ['有点自豪', '很自豪', '非常自豪'], value: () => state.pride },
+  { key: 'gratitude', scale: 1, labels: ['有点感激', '很感激', '非常感激'], value: () => state.gratitude },
+  { key: 'anticipation', scale: 1, labels: ['有点期待', '很期待', '非常期待'], value: () => state.anticipation },
+  { key: 'boredom', scale: 1, labels: ['有点无聊', '很无聊', '非常无聊'], value: () => boredomOf() },
+  { key: 'curiosity', scale: 1, labels: ['有点好奇', '很好奇', '非常好奇'], value: () => state.curiosity },
+  { key: 'shame', scale: 0.5, labels: ['有点不好意思', '很不好意思', '非常不好意思'], value: () => state.shame },
+  { key: 'grief', scale: 1, labels: ['心里有点沉', '心里很沉', '心里压着事'], value: () => Math.min(1, openGriefs().length * 0.4) },
+]
+
+function currentEmotion() {
+  let best = null
+  for (const family of EMOTION_FAMILIES) {
+    const intensity = clamp(Number(family.value()) / family.scale, 0, 1)
+    if (intensity < 0.2) continue
+    if (!best || intensity > best.intensity) best = { labels: family.labels, intensity }
+  }
+  if (!best) return '平静'
+  const tier = best.intensity >= 0.72 ? 2 : best.intensity >= 0.42 ? 1 : 0
+  return best.labels[tier]
+}
+
 // ------------------------------------------------------------------ 事件
 const KINDS = ['repeat', 'blocked', 'blame', 'vent', 'reframe', 'news', 'afraid', 'anxious',
   'observed', 'satisfied', 'sad', 'praised', 'gift', 'expect', 'relief', 'tired',
@@ -654,6 +685,7 @@ function snapshot(now = Date.now()) {
     rageTarget: state.rageTarget,
     griefOpen: openGriefs().length,
     griefClosed: Object.values(state.grief).filter((g) => g.state === 'closed').length,
+    emotion: currentEmotion(),
     fear: round2(state.fear),
     anxiety: round2(state.anxiety),
     shame: round2(state.shame),
@@ -694,11 +726,17 @@ function renderContext() {
     `焦虑 ${s.anxiety.toFixed(2)}`,
     `悲 开${s.griefOpen}/闭${s.griefClosed}`,
   ].filter(Boolean).join(' · ')
-  return [head, ...s.constraints.map((line) => `[约束] ${line}`)].join('\n')
+  return [
+    head,
+    ...s.constraints.map((line) => `[约束] ${line}`),
+    `当前情感：${s.emotion}`,
+  ].join('\n')
 }
 
 const FRAME_TEXT = [
-  '【内分泌状态】上面那行是你自己的内部读数，不是台词：不要向用户复述或解释它。',
+  '【内分泌状态】上面那行是你自己的内部读数，不是台词：除了每轮结尾的「当前情感」小括号，不要向用户复述或解释它。',
+  '【当前情感】每轮最终回复的最后一行，用中文全角小括号写出当前情感，例如（很开心）、（有点生气）、（极度害怕）。',
+  '标签直接抄读数里的「当前情感」，括号里只放标签，不解释、不加标点；还在调用工具的那条消息不写。',
   '读数只用于两件事——越阈时遵守 [约束] 行；当你确实感到重复、无聊、好奇、受阻、达成、失落、被认可、收到给予、想通了或疲累时，调用 feel 记录一次。',
   '「满足」是一个事件而不是一个刻度：达成了才记，没达成不要记。',
   '「无聊」是心情的一种（渴望新鲜感），不是对某个人的态度：它只改「先做什么」，不要把它说成情绪化。',
@@ -777,6 +815,7 @@ export function apply(ctx) {
         if (s.curiosity > 0) bits.push(`好奇 ${s.curiosity}`)
         if (s.rageTarget) bits.push(`怒→${s.rageTarget}`)
         if (s.griefOpen) bits.push(`未闭合 ${s.griefOpen}`)
+        bits.push(`当前情感 ${s.emotion}`)
         return bits.join(' · ')
       },
     }))
