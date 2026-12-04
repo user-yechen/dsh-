@@ -135,7 +135,9 @@ export function apply(ctx) {
       text: () => {
         try {
           decayTo(state, Date.now())
-          return renderContext(state)
+          const text = renderContext(state)
+          saveState()
+          return text
         } catch {
           return ''
         }

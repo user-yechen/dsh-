@@ -62,6 +62,7 @@ test('Host 插件注册 feel、提示词和状态路由', async () => {
     const made = makeCtx()
     mod.apply(made.ctx)
     assert.ok(made.tools.has('feel'))
+    assert.ok(made.sections.some((item) => item.name === 'endocrine:character'))
     assert.ok(made.sections.some((item) => item.name === 'endocrine:frame'))
     assert.ok(made.contexts.some((item) => item.name === 'endocrine:state'))
     assert.match(made.contexts[0].text(), /情感状态/)

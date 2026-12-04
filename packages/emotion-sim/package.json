@@ -1,6 +1,6 @@
 {
   "name": "dsh-emotion-sim",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "type": "module",
   "description": "DSH 情感模拟插件：事件 → 评价 → 状态 → 表现/动作；0–100 强度、全局与按对象状态、6 小时半衰期、角色性格（活泼/机灵/傲娇/贪吃/雌小鬼）；每轮结尾显示当前情感。",
   "exports": {

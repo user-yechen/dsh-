@@ -10,6 +10,7 @@ import {
   decayTo,
   expressionOf,
   migrate,
+  renderContext,
   snapshot,
 } from '../model.mjs'
 
@@ -298,14 +299,52 @@ test('性格：傲娇被夸/被点破加害羞；雌小鬼累计用户出错并�
   assert.equal(tease.userErrors, 1)
   applyEvent(tease, { kind: 'failure', target: '甲', targetType: 'person', taskRelated: true, userError: true, expectationGap: 50, control: 50 }, now)
   assert.equal(tease.userErrors, 2)
-  assert.ok(snapshot(tease).constraints.some((line) => line.includes('杂鱼')))
+  const teaseContext = renderContext(tease, now + 5000)
+  assert.ok(teaseContext.includes('杂鱼'))
 
   const scared = createState(now)
   scared.self = -80
   scared.objects['甲'] = { key: '甲', kind: 'person', like: 50, fear: 0, gratitude: 0, guilt: 0, sympathy: 0, contempt: 0, seen: 0, lastSeen: now }
   applyEvent(scared, { kind: 'insult', target: '甲', targetType: 'person', malicious: true, severity: 80 }, now)
   assert.equal(scared.scared, true)
-  assert.ok(snapshot(scared).constraints.some((line) => line.includes('缩成一团')))
+  const scaredContext = renderContext(scared, now + 5000)
+  assert.ok(scaredContext.includes('缩成一团'))
+})
+
+test('性格冷却：傲娇只在下轮可触发，之后隔 10 轮再判断；贪吃在心情好时提示', () => {
+  const s = createState(now)
+  s.turn = 3
+  s.turnAt = now
+  applyEvent(s, { kind: 'praise', target: '甲', targetType: 'person', intensity: 50, sincerity: 'sincere' }, now)
+  assert.equal(s.tsundereHot, true)
+  assert.equal(s.tsundereReadyTurn, 4)
+
+  // 下一轮：可触发，并进入 10 轮冷却
+  const allowed = renderContext(s, now + 5000)
+  assert.ok(allowed.includes('傲娇可触发'))
+  assert.equal(s.tsundereCooldown, 10)
+
+  // 再下一轮：冷却中
+  const cooling = renderContext(s, now + 10000)
+  assert.ok(cooling.includes('冷却中'))
+
+  // 心情好 + 冷却结束：贪吃提示
+  s.mood = 40
+  s.gluttonyCooldown = 0
+  s.turnAt = now + 15000
+  const hungry = renderContext(s, now + 20000)
+  assert.ok(hungry.includes('好想吃'))
+
+  // 冷却结束后，条件仍在，10 轮后重新允许
+  const again = createState(now)
+  again.turn = 0
+  again.tsundereHot = true
+  again.tsundereReadyTurn = 1
+  let t = now
+  assert.ok(renderContext(again, (t += 5000)).includes('傲娇可触发'))
+  for (let i = 0; i < 9; i += 1) renderContext(again, (t += 5000))
+  const reallowed = renderContext(again, (t += 5000))
+  assert.ok(reallowed.includes('傲娇可触发'), reallowed)
 })
 
 test('迁移 v5：保留心情/自我与对象关系', () => {

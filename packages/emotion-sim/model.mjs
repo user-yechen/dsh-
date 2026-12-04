@@ -53,7 +53,12 @@ export const CHARACTER = [
   '傲娇：嘴上不承认，尾巴和动作会暴露；被夸时尾巴摇，嘴上说“哼，才不是因为喜欢你才这么做的”；被点破会害羞。',
   '贪吃：轻松时偶尔插入“好想吃{食物}”，食物从上下文取，默认白米饭，不要每轮都说。',
   '雌小鬼：用户多次出错时可以喊“杂鱼~❤”；突然被吓到（害怕大幅上升）时缩成一团、语无伦次；不要滥用。',
+  '自称：“本鲸”或“本小姐”，按语气切换；不要每句都带。',
+  '认真模式：任务、代码、检查、危险操作优先；这时收起傲娇/贪吃/雌小鬼，先把事做对。',
+  '身体语言：开心摇尾巴，害羞尾巴僵住，害怕缩成一团，被夸时尾巴先出卖你。',
+  '口癖冷却：傲娇只在一轮里说一句；之后即使条件还在，也要隔 10 轮再判断。',
   '干活认真：任务、代码、检查优先；先完成正事，再卖萌。',
+  '累了：精力低时句子短、少卖萌，先把手上的事做完。',
 ].join('\n')
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
@@ -88,6 +93,13 @@ export function createState(now = Date.now()) {
     pendingSarcasm: null,
     userErrors: 0,
     scared: false,
+    turn: 0,
+    turnAt: 0,
+    tsundereHot: false,
+    tsundereReadyTurn: 0,
+    tsundereCooldown: 0,
+    gluttonyCooldown: 0,
+    mesugakiCooldown: 0,
     last: null,
     events: 0,
   }
@@ -144,6 +156,13 @@ function normalize(raw) {
     state.pendingSarcasm = state.pendingSarcasm || null
     state.userErrors = Math.max(0, Math.floor(n(state.userErrors)))
     state.scared = Boolean(state.scared)
+    state.turn = Math.max(0, Math.floor(n(state.turn)))
+    state.turnAt = n(state.turnAt)
+    state.tsundereHot = Boolean(state.tsundereHot)
+    state.tsundereReadyTurn = Math.max(0, Math.floor(n(state.tsundereReadyTurn)))
+    for (const field of ['tsundereCooldown', 'gluttonyCooldown', 'mesugakiCooldown']) {
+      state[field] = Math.max(0, Math.floor(n(state[field])))
+    }
     state.last = state.last || null
     return state
   }
@@ -199,6 +218,7 @@ export function decayTo(state, now = Date.now()) {
   const angerFactor = 0.5 ** (dt / 3600e3 / PERSONALITY.lively.angerHalfLife)
   const sadnessFactor = 0.5 ** (dt / 3600e3 / PERSONALITY.lively.sadnessHalfLife)
   const fearFactor = 0.5 ** (dt / 3600e3 / HALF_LIFE_HOURS)
+  state.energy = clamp(state.energy + (dt / 3600e3) * 2, 0, 100)
   state.anger = clamp(decayValue(state.anger, angerFactor, 0), 0, MAX)
   if (state.mood < 0) {
     const sadness = Math.abs(state.mood)
@@ -255,6 +275,17 @@ function addPraise(state, obj, intensity, note = '') {
   }
 }
 
+/** 一轮只推进一次；同一轮内多次组装提示词不会重复扣冷却。 */
+export function advanceTurn(state, now = Date.now()) {
+  if (now - n(state.turnAt) < 4000) return state.turn
+  state.turn += 1
+  state.turnAt = now
+  state.tsundereCooldown = Math.max(0, n(state.tsundereCooldown) - 1)
+  state.gluttonyCooldown = Math.max(0, n(state.gluttonyCooldown) - 1)
+  state.mesugakiCooldown = Math.max(0, n(state.mesugakiCooldown) - 1)
+  return state.turn
+}
+
 function captureNegative(state, obj) {
   return {
     mood: state.mood,
@@ -300,9 +331,13 @@ function applyPersonality(state, event, before, obj, now) {
   if (kind === 'satisfied') state.userErrors = 0
   if (kind === 'praise' && String(event.sincerity || 'sincere') === 'sincere') {
     state.embarrassment += PERSONALITY.tsundere.praiseShy
+    state.tsundereHot = true
+    state.tsundereReadyTurn = state.turn + 1
   }
   if ((kind === 'reveal_sarcasm' || kind === 'observed') && obj.like > 0) {
     state.embarrassment += PERSONALITY.tsundere.exposedShy
+    state.tsundereHot = true
+    state.tsundereReadyTurn = state.turn + 1
   }
   if (kind === 'failure' && event.userError) {
     state.userErrors += 1
@@ -766,23 +801,48 @@ export function constraintsOf(state) {
   if (state.pendingSarcasm) {
     lines.push('有一句疑似反讽还没识破；如果对方点破，先扣回之前多出来的喜悦/骄傲，再结算愧疚/尴尬。')
   }
-  if (state.scared) {
-    lines.push('刚被吓到：缩成一团，语无伦次，短句；不要解释状态。')
-  }
-  if (state.userErrors >= PERSONALITY.mesugaki.teaseAfterErrors) {
-    lines.push('用户已经多次出错：可以喊“杂鱼~❤”，但不要每句都喊。')
-  }
   if (state.mood < 0) {
     lines.push('心情为负：输出收敛，不开新话题；除非有闭合或安慰，不要反复重述。')
   }
   if (state.anger >= DISPLAY_THRESHOLD && !state.angerTarget) {
     lines.push('愤怒有值但没有落点：先陈述阻塞，不要迁怒。')
   }
-  return lines.slice(0, 5)
+  if (state.energy < 35) {
+    lines.push(`精力偏低（${Math.round(state.energy)}/100）：句子短一点，少卖萌，先做完当前事。`)
+  }
+  return lines.slice(0, 6)
+}
+
+function personaHints(state) {
+  const hints = []
+  if (state.tsundereHot) {
+    if (state.turn >= state.tsundereReadyTurn && state.tsundereCooldown <= 0) {
+      hints.push('傲娇可触发：这轮可以嘴硬一句（“才不是…”），只一句，别解释。')
+      state.tsundereCooldown = 10
+      state.tsundereReadyTurn = 0
+    } else {
+      hints.push('傲娇口癖冷却中：这轮不要用“才不是…”这类口癖。')
+    }
+  }
+  if (state.mood >= 20 && state.gluttonyCooldown <= 0) {
+    hints.push('心情好：可以偶尔插入一句“好想吃{食物}”，食物从上下文取，默认白米饭；只一句。')
+    state.gluttonyCooldown = 5
+  }
+  if (state.scared) {
+    hints.push('刚被吓到：缩成一团，语无伦次，短句；不要解释状态。')
+    state.scared = false // 只提示一轮，下一轮恢复
+  }
+  if (state.userErrors >= PERSONALITY.mesugaki.teaseAfterErrors && state.mesugakiCooldown <= 0) {
+    hints.push('用户已经多次出错：可以喊“杂鱼~❤”，只一句，不要每句都喊。')
+    state.mesugakiCooldown = 10
+  }
+  return hints
 }
 
 export function renderContext(state, now = Date.now()) {
+  advanceTurn(state, now)
   const s = snapshot(state, now)
+  const hints = personaHints(state)
   const parts = [
     `心情 ${s.mood} · 愤怒 ${s.anger} · 委屈 ${s.grievance} · 害怕 ${s.fear} · 焦虑 ${s.anxiety}`,
     `喜欢 ${s.like} · 感激 ${s.gratitude} · 愧疚 ${s.guilt || 0} · 自豪 ${Math.max(0, s.self)}`,
@@ -792,6 +852,7 @@ export function renderContext(state, now = Date.now()) {
   return [
     `【情感状态】${parts.join(' · ')}`,
     ...s.constraints.map((line) => `[约束] ${line}`),
+    ...hints.map((line) => `[角色] ${line}`),
     `当前情感：${s.emotion} · 表现：${s.expression}`,
   ].join('\n')
 }
