@@ -11,20 +11,25 @@ window.__ModuleLoader__.load({
 
     const POLL_MS = 4000
 
-    const DIMS = [
+    const GLOBAL_DIMS = [
       { key: 'mood', label: '心情', max: 100, signed: true },
       { key: 'self', label: '自我', max: 100, signed: true },
       { key: 'anger', label: '愤怒', max: 100 },
       { key: 'grievance', label: '委屈', max: 100 },
-      { key: 'fear', label: '害怕', max: 100 },
       { key: 'anxiety', label: '焦虑', max: 100 },
-      { key: 'like', label: '喜欢', max: 100, signed: true },
-      { key: 'gratitude', label: '感激', max: 100 },
       { key: 'curiosity', label: '好奇', max: 100 },
       { key: 'boredom', label: '无聊', max: 100 },
       { key: 'fulfillment', label: '充实', max: 100 },
       { key: 'embarrassment', label: '尴尬', max: 100 },
-      { key: 'tsundereProgress', label: '傲娇', max: 100 },
+    ]
+
+    const OBJECT_DIMS = [
+      { key: 'fear', label: '害怕', max: 100 },
+      { key: 'like', label: '喜欢', max: 100, signed: true },
+      { key: 'gratitude', label: '感激', max: 100 },
+      { key: 'guilt', label: '愧疚', max: 100 },
+      { key: 'sympathy', label: '同情', max: 100 },
+      { key: 'contempt', label: '轻蔑', max: 100 },
     ]
 
     const POKES = [
@@ -138,7 +143,7 @@ window.__ModuleLoader__.load({
 
       const shell = {
         margin: '8px auto 0',
-        maxWidth: 720,
+        maxWidth: 920,
         font: '12px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif',
         color: 'var(--dsw-alias-text-2, #555)',
       }
@@ -161,8 +166,18 @@ window.__ModuleLoader__.load({
         background: 'var(--dsw-alias-bg-2, transparent)',
       }
       const row = { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }
-      const name = { width: 52, flex: 'none', opacity: 0.75 }
+      const name = { width: 44, flex: 'none', opacity: 0.75 }
       const num = { width: 38, flex: 'none', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }
+      const groupTitle = { fontSize: 11, opacity: 0.55, marginBottom: 4 }
+      const grid = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }
+      const dimsColumn = (title, dims) => h('div', { key: title }, [
+        h('div', { key: 't', style: groupTitle }, title),
+        ...dims.map((d) => h('div', { key: d.key, style: row }, [
+          h('span', { key: 'l', style: name }, d.label),
+          bar(state[d.key], d.max, d.signed),
+          h('span', { key: 'v', style: num }, Number(state[d.key] || 0).toFixed(2)),
+        ])),
+      ])
       const btn = {
         padding: '2px 8px',
         borderRadius: 6,
@@ -187,18 +202,19 @@ window.__ModuleLoader__.load({
         ]),
         open && state
           ? h('div', { key: 'card', style: card }, [
-            ...DIMS.map((d) => h('div', { key: d.key, style: row }, [
-              h('span', { key: 'l', style: name }, d.label),
-              bar(state[d.key], d.max, d.signed),
-              h('span', { key: 'v', style: num }, Number(state[d.key] || 0).toFixed(2)),
-            ])),
+            h('div', { key: 'grid', style: grid }, [
+              dimsColumn('全局状态', GLOBAL_DIMS),
+              dimsColumn('按对象状态', OBJECT_DIMS),
+            ]),
+            h('div', { key: 'objects', style: { marginTop: 6, opacity: 0.7, fontVariantNumeric: 'tabular-nums' } },
+              `害怕 ${state.fearTarget || '—'} ${Number(state.fear || 0).toFixed(2)} · 喜欢 ${state.likeTarget || '—'} ${Number(state.like || 0).toFixed(2)} · 感激 ${state.gratitudeTarget || '—'} ${Number(state.gratitude || 0).toFixed(2)} · 愧疚 ${state.guiltTarget || '—'} ${Number(state.guilt || 0).toFixed(2)}`),
+            h('div', { key: 'role', style: { marginTop: 2, opacity: 0.7 } },
+              `傲娇 ${Number(state.tsundereProgress || 0).toFixed(1)}${state.tsundereActive ? ' · 状态中' : ''} · 贪吃冷却 ${state.gluttonyCooldown || 0} · 雌小鬼冷却 ${state.mesugakiCooldown || 0}${state.userErrors ? ` · 用户出错 ${state.userErrors}` : ''}${state.scared ? ' · 受惊' : ''}`),
             h('div', { key: 'emotion', style: { marginTop: 6, opacity: 0.85 } },
               `当前情感：${state.emotion || '—'}（回复结尾写作（${state.emotion || '—'}））`),
             h('div', { key: 'last', style: { marginTop: 2, opacity: 0.7 } }, state.last
-              ? `最近：${KIND_LABEL[state.last.kind] || state.last.kind}${state.last.topic ? ` · ${state.last.topic}` : ''}`
+              ? `最近：${KIND_LABEL[state.last.kind] || state.last.kind}${state.last.target ? ` · ${state.last.target}` : ''}`
               : '最近：无事件'),
-            h('div', { key: 'social', style: { marginTop: 2, opacity: 0.7, fontVariantNumeric: 'tabular-nums' } },
-              `愧疚 ${Number(state.guilt || 0).toFixed(2)} · 喜欢对象 ${state.likeTarget || '—'} ${Number(state.like || 0).toFixed(2)} · 害怕对象 ${state.fearTarget || '—'} ${Number(state.fear || 0).toFixed(2)}`),
             h('div', { key: 'ten', style: { marginTop: 2, opacity: 0.7 } },
               `表现 ${state.expression || '正常表达'}${state.angerTarget ? ` · 怒指向 ${state.angerTarget}` : ''}`),
             state.pendingSarcasm

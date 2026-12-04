@@ -777,6 +777,8 @@ export function snapshot(state, now = Date.now()) {
   const fear = maxObjectValue(state, 'fear')
   const gratitude = maxObjectValue(state, 'gratitude')
   const guilt = maxObjectValue(state, 'guilt')
+  const sympathy = maxObjectValue(state, 'sympathy')
+  const contempt = maxObjectValue(state, 'contempt')
   return {
     mood: round2(state.mood),
     self: round2(state.self),
@@ -797,6 +799,10 @@ export function snapshot(state, now = Date.now()) {
     gratitudeTarget: gratitude.key,
     guilt: round2(guilt.value),
     guiltTarget: guilt.key,
+    sympathy: round2(sympathy.value),
+    sympathyTarget: sympathy.key,
+    contempt: round2(contempt.value),
+    contemptTarget: contempt.key,
     like: round2(top ? top.like : 0),
     likeTarget: top ? top.key : null,
     objects: Object.keys(state.objects).length,
@@ -805,6 +811,8 @@ export function snapshot(state, now = Date.now()) {
     scared: Boolean(state.scared),
     tsundereProgress: round2(state.tsundereProgress),
     tsundereActive: Boolean(state.tsundereActive),
+    gluttonyCooldown: state.gluttonyCooldown,
+    mesugakiCooldown: state.mesugakiCooldown,
     turn: state.turn,
     emotion: currentEmotion(state),
     expression: expressionOf(state),

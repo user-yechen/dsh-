@@ -9,12 +9,18 @@ function makeCtx() {
   const sections = []
   const contexts = []
   let handler = null
+  let turnEnd = null
   return {
     tools,
     sections,
     contexts,
     get handler() { return handler },
+    get turnEnd() { return turnEnd },
     ctx: {
+      on(event, fn) {
+        if (event === 'turn/end') turnEnd = fn
+        return () => { turnEnd = null }
+      },
       systemPrompt: {
         section(value) { sections.push(value) },
         context(value) { contexts.push(value) },
@@ -96,6 +102,12 @@ test('Host 插件注册 feel、提示词和状态路由', async () => {
     const praise = await request(made.handler, 'POST', { action: 'praise' })
     assert.equal(praise.status, 200)
     assert.ok(praise.body.state.emotion)
+
+    assert.equal(typeof made.turnEnd, 'function')
+    const beforeTurn = praise.body.state.turn
+    made.turnEnd()
+    const afterTurn = await request(made.handler, 'GET')
+    assert.equal(afterTurn.body.state.turn, beforeTurn + 1)
 
     const unknown = await request(made.handler, 'POST', { action: 'nope' })
     assert.equal(unknown.status, 400)
