@@ -36,6 +36,10 @@ export const PERSONALITY = {
   tsundere: {
     praiseShy: 6,
     exposedShy: 8,
+    progressGain: 8,
+    progressLoss: 10,
+    holdTurns: 2,
+    checkTurns: 10,
   },
   gluttonous: {
     defaultFood: '白米饭',
@@ -95,9 +99,11 @@ export function createState(now = Date.now()) {
     scared: false,
     turn: 0,
     turnAt: 0,
-    tsundereHot: false,
+    tsundereProgress: 0,
+    tsundereActive: false,
     tsundereReadyTurn: 0,
-    tsundereCooldown: 0,
+    tsundereHoldUntil: 0,
+    tsundereCheckTurn: 0,
     gluttonyCooldown: 0,
     mesugakiCooldown: 0,
     last: null,
@@ -158,9 +164,12 @@ function normalize(raw) {
     state.scared = Boolean(state.scared)
     state.turn = Math.max(0, Math.floor(n(state.turn)))
     state.turnAt = n(state.turnAt)
-    state.tsundereHot = Boolean(state.tsundereHot)
+    state.tsundereProgress = clamp(n(state.tsundereProgress), 0, MAX)
+    state.tsundereActive = Boolean(state.tsundereActive)
     state.tsundereReadyTurn = Math.max(0, Math.floor(n(state.tsundereReadyTurn)))
-    for (const field of ['tsundereCooldown', 'gluttonyCooldown', 'mesugakiCooldown']) {
+    state.tsundereHoldUntil = Math.max(0, Math.floor(n(state.tsundereHoldUntil)))
+    state.tsundereCheckTurn = Math.max(0, Math.floor(n(state.tsundereCheckTurn)))
+    for (const field of ['gluttonyCooldown', 'mesugakiCooldown']) {
       state[field] = Math.max(0, Math.floor(n(state[field])))
     }
     state.last = state.last || null
@@ -275,15 +284,28 @@ function addPraise(state, obj, intensity, note = '') {
   }
 }
 
-/** 一轮只推进一次；同一轮内多次组装提示词不会重复扣冷却。 */
+/** 由 DSH 的 turn/end 精确推进；不再用时间间隔猜回合。 */
 export function advanceTurn(state, now = Date.now()) {
-  if (now - n(state.turnAt) < 4000) return state.turn
   state.turn += 1
   state.turnAt = now
-  state.tsundereCooldown = Math.max(0, n(state.tsundereCooldown) - 1)
   state.gluttonyCooldown = Math.max(0, n(state.gluttonyCooldown) - 1)
   state.mesugakiCooldown = Math.max(0, n(state.mesugakiCooldown) - 1)
   return state.turn
+}
+
+function gainTsundere(state, amount) {
+  state.tsundereProgress = clamp(n(state.tsundereProgress) + amount, 0, MAX)
+  if (!state.tsundereActive && state.tsundereProgress >= MAX && state.turn >= state.tsundereCheckTurn) {
+    state.tsundereReadyTurn = state.turn + 1
+  }
+}
+
+function loseTsundere(state, amount) {
+  state.tsundereProgress = clamp(n(state.tsundereProgress) - amount, 0, MAX)
+  if (state.tsundereActive && state.tsundereProgress < MAX) {
+    state.tsundereActive = false
+    state.tsundereCheckTurn = state.turn + PERSONALITY.tsundere.checkTurns
+  }
 }
 
 function captureNegative(state, obj) {
@@ -331,13 +353,14 @@ function applyPersonality(state, event, before, obj, now) {
   if (kind === 'satisfied') state.userErrors = 0
   if (kind === 'praise' && String(event.sincerity || 'sincere') === 'sincere') {
     state.embarrassment += PERSONALITY.tsundere.praiseShy
-    state.tsundereHot = true
-    state.tsundereReadyTurn = state.turn + 1
+    gainTsundere(state, PERSONALITY.tsundere.progressGain)
   }
   if ((kind === 'reveal_sarcasm' || kind === 'observed') && obj.like > 0) {
     state.embarrassment += PERSONALITY.tsundere.exposedShy
-    state.tsundereHot = true
-    state.tsundereReadyTurn = state.turn + 1
+    gainTsundere(state, PERSONALITY.tsundere.progressGain)
+  }
+  if (kind === 'insult' || (kind === 'praise' && String(event.sincerity) === 'sarcasm')) {
+    loseTsundere(state, PERSONALITY.tsundere.progressLoss)
   }
   if (kind === 'failure' && event.userError) {
     state.userErrors += 1
@@ -780,6 +803,9 @@ export function snapshot(state, now = Date.now()) {
     seenCount: Object.values(state.objects).reduce((sum, obj) => sum + (Math.floor(n(obj.seen)) || 0), 0),
     userErrors: state.userErrors,
     scared: Boolean(state.scared),
+    tsundereProgress: round2(state.tsundereProgress),
+    tsundereActive: Boolean(state.tsundereActive),
+    turn: state.turn,
     emotion: currentEmotion(state),
     expression: expressionOf(state),
     pendingSarcasm: Boolean(state.pendingSarcasm),
@@ -815,13 +841,20 @@ export function constraintsOf(state) {
 
 function personaHints(state) {
   const hints = []
-  if (state.tsundereHot) {
-    if (state.turn >= state.tsundereReadyTurn && state.tsundereCooldown <= 0) {
-      hints.push('傲娇可触发：这轮可以嘴硬一句（“才不是…”），只一句，别解释。')
-      state.tsundereCooldown = 10
-      state.tsundereReadyTurn = 0
+
+  // 傲娇进度满 → 下一轮进入傲娇状态；持续 2 轮后进度减半并退出。
+  if (!state.tsundereActive && state.tsundereProgress >= MAX
+    && state.turn >= state.tsundereCheckTurn && state.turn >= state.tsundereReadyTurn) {
+    state.tsundereActive = true
+    state.tsundereHoldUntil = state.turn + PERSONALITY.tsundere.holdTurns
+    hints.push('傲娇状态：这轮可以嘴硬一句（“才不是…”），只一句，尾巴会出卖你。')
+  } else if (state.tsundereActive) {
+    if (state.turn >= state.tsundereHoldUntil) {
+      state.tsundereProgress = state.tsundereProgress / 2
+      state.tsundereActive = false
+      state.tsundereCheckTurn = state.turn + PERSONALITY.tsundere.checkTurns
     } else {
-      hints.push('傲娇口癖冷却中：这轮不要用“才不是…”这类口癖。')
+      hints.push('傲娇状态：嘴硬一点，别解释；尾巴/动作可以暴露。')
     }
   }
   if (state.mood >= 20 && state.gluttonyCooldown <= 0) {
@@ -840,7 +873,6 @@ function personaHints(state) {
 }
 
 export function renderContext(state, now = Date.now()) {
-  advanceTurn(state, now)
   const s = snapshot(state, now)
   const hints = personaHints(state)
   const parts = [

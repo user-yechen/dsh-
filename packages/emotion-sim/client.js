@@ -24,6 +24,7 @@ window.__ModuleLoader__.load({
       { key: 'boredom', label: '无聊', max: 100 },
       { key: 'fulfillment', label: '充实', max: 100 },
       { key: 'embarrassment', label: '尴尬', max: 100 },
+      { key: 'tsundereProgress', label: '傲娇', max: 100 },
     ]
 
     const POKES = [

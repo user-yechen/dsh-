@@ -11,6 +11,7 @@ import { join } from 'node:path'
 
 import {
   CHARACTER,
+  advanceTurn,
   applyEvent,
   createState,
   decayTo,
@@ -144,6 +145,13 @@ export function apply(ctx) {
       },
       interpolate: false,
     })
+
+    if (typeof ctx.on === 'function') {
+      ctx.effect(() => ctx.on('turn/end', () => {
+        advanceTurn(state, Date.now())
+        saveState()
+      }), 'endocrine: turn clock')
+    }
 
     ctx.tools.register(defineTool({
       name: 'feel',

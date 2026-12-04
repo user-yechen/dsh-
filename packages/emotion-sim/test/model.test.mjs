@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import {
   BEHAVIOR_THRESHOLD,
   MAX,
+  advanceTurn,
   applyEvent,
   createState,
   currentEmotion,
@@ -311,40 +312,50 @@ test('性格：傲娇被夸/被点破加害羞；雌小鬼累计用户出错并�
   assert.ok(scaredContext.includes('缩成一团'))
 })
 
-test('性格冷却：傲娇只在下轮可触发，之后隔 10 轮再判断；贪吃在心情好时提示', () => {
+test('傲娇进度：被夸积攒、被骂回退；满了下一轮触发，2 轮后减半，再等 10 轮', () => {
   const s = createState(now)
-  s.turn = 3
-  s.turnAt = now
-  applyEvent(s, { kind: 'praise', target: '甲', targetType: 'person', intensity: 50, sincerity: 'sincere' }, now)
-  assert.equal(s.tsundereHot, true)
-  assert.equal(s.tsundereReadyTurn, 4)
+  // 被夸积攒，被骂回退略大
+  applyEvent(s, { kind: 'praise', target: '甲', targetType: 'person', intensity: 30, sincerity: 'sincere' }, now)
+  assert.ok(s.tsundereProgress > 0)
+  const afterPraise = s.tsundereProgress
+  applyEvent(s, { kind: 'insult', target: '甲', targetType: 'person', malicious: false, severity: 20 }, now)
+  assert.ok(s.tsundereProgress < afterPraise)
 
-  // 下一轮：可触发，并进入 10 轮冷却
-  const allowed = renderContext(s, now + 5000)
-  assert.ok(allowed.includes('傲娇可触发'))
-  assert.equal(s.tsundereCooldown, 10)
+  // 攒满：下一轮进入傲娇状态
+  const full = createState(now)
+  for (let i = 0; i < 13; i += 1) {
+    applyEvent(full, { kind: 'praise', target: '甲', targetType: 'person', intensity: 30, sincerity: 'sincere' }, now)
+  }
+  assert.ok(full.tsundereProgress >= 100)
+  assert.equal(full.tsundereReadyTurn, 1)
+  advanceTurn(full, now + 1000)
+  assert.ok(renderContext(full, now + 1000).includes('傲娇状态'))
+  assert.equal(full.tsundereActive, true)
 
-  // 再下一轮：冷却中
-  const cooling = renderContext(s, now + 10000)
-  assert.ok(cooling.includes('冷却中'))
+  // 2 轮后进度减半并退出
+  advanceTurn(full, now + 2000)
+  renderContext(full, now + 2000)
+  advanceTurn(full, now + 3000)
+  const exit = renderContext(full, now + 3000)
+  assert.ok(!exit.includes('傲娇状态'))
+  assert.equal(full.tsundereActive, false)
+  assert.ok(close(full.tsundereProgress, 50, 1))
 
-  // 心情好 + 冷却结束：贪吃提示
-  s.mood = 40
-  s.gluttonyCooldown = 0
-  s.turnAt = now + 15000
-  const hungry = renderContext(s, now + 20000)
-  assert.ok(hungry.includes('好想吃'))
+  // 被骂降低进度；如果处于傲娇状态则立即退出
+  const active = createState(now)
+  active.tsundereProgress = 100
+  active.tsundereActive = true
+  active.tsundereHoldUntil = 99
+  applyEvent(active, { kind: 'insult', target: '甲', targetType: 'person', malicious: false, severity: 20 }, now)
+  assert.equal(active.tsundereActive, false)
+  assert.ok(active.tsundereProgress < 100)
 
-  // 冷却结束后，条件仍在，10 轮后重新允许
-  const again = createState(now)
-  again.turn = 0
-  again.tsundereHot = true
-  again.tsundereReadyTurn = 1
-  let t = now
-  assert.ok(renderContext(again, (t += 5000)).includes('傲娇可触发'))
-  for (let i = 0; i < 9; i += 1) renderContext(again, (t += 5000))
-  const reallowed = renderContext(again, (t += 5000))
-  assert.ok(reallowed.includes('傲娇可触发'), reallowed)
+  // 心情好时贪吃提示
+  const hungry = createState(now)
+  hungry.mood = 40
+  hungry.gluttonyCooldown = 0
+  advanceTurn(hungry, now + 1000)
+  assert.ok(renderContext(hungry, now + 1000).includes('好想吃'))
 })
 
 test('迁移 v5：保留心情/自我与对象关系', () => {
