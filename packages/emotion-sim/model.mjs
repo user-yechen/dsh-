@@ -6,7 +6,7 @@
  *   - 全局状态：心情、愤怒、委屈、焦虑、失望、无奈、好奇、无聊、充实、尴尬、自我
  *   - 按对象：害怕、喜欢/讨厌、感激、愧疚、同情、轻蔑
  *   - 0–100 为强度；心情/自我/喜欢讨厌是 -100–+100 轴
- *   - 愤怒/害怕/悲伤 6 小时半衰期；害怕/悲伤自然 floor 10
+ *   - 愤怒/害怕/悲伤 6 小时半衰期；害怕/悲伤自然 floor 10；害羞/尴尬 3 分钟半衰期
  *   - 心情回正（>0）时清空 seenCount；重复对象在心情<=0 时 ×1.5
  *
  * 这个文件只做确定性状态迁移，不读写磁盘，方便单测。
@@ -21,6 +21,7 @@ export const RELATION_SPOIL = 60
 export const HALF_LIFE_HOURS = 6
 export const FEAR_FLOOR = 10
 export const SADNESS_FLOOR = 10
+export const SHY_HALF_LIFE_MINUTES = 3
 
 /** 角色性格：数值是默认值，后面可以按人设继续调。 */
 export const PERSONALITY = {
@@ -261,7 +262,7 @@ function resetSeen(state) {
   }
 }
 
-/** 时间衰减：只对愤怒、害怕、悲伤；真实时间，半衰期 6 小时。 */
+/** 时间衰减：愤怒、害怕、悲伤 6 小时半衰期；害羞(尴尬) 3 分钟半衰期；真实时间。 */
 export function decayTo(state, now = Date.now()) {
   const dt = Math.max(0, now - n(state.t, now))
   if (dt <= 0) {
@@ -271,8 +272,10 @@ export function decayTo(state, now = Date.now()) {
   const angerFactor = 0.5 ** (dt / 3600e3 / state.personality.lively.angerHalfLife)
   const sadnessFactor = 0.5 ** (dt / 3600e3 / state.personality.lively.sadnessHalfLife)
   const fearFactor = 0.5 ** (dt / 3600e3 / HALF_LIFE_HOURS)
+  const embarrassmentFactor = 0.5 ** (dt / (SHY_HALF_LIFE_MINUTES * 60e3))
   state.energy = clamp(state.energy + (dt / 3600e3) * 2, 0, 100)
   state.anger = clamp(decayValue(state.anger, angerFactor, 0), 0, MAX)
+  state.embarrassment = clamp(decayValue(state.embarrassment, embarrassmentFactor, 0), 0, MAX)
   if (state.mood < 0) {
     const sadness = Math.abs(state.mood)
     state.mood = -clamp(decayValue(sadness, sadnessFactor, SADNESS_FLOOR), 0, MAX)
