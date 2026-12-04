@@ -22,6 +22,40 @@ export const HALF_LIFE_HOURS = 6
 export const FEAR_FLOOR = 10
 export const SADNESS_FLOOR = 10
 
+/** 角色性格：数值是默认值，后面可以按人设继续调。 */
+export const PERSONALITY = {
+  lively: {
+    joyGain: 1.2,
+    sadnessHalfLife: 4,
+    angerHalfLife: 4,
+  },
+  clever: {
+    ideaRelief: 0.15,
+    frustrationDamp: 0.8,
+  },
+  tsundere: {
+    praiseShy: 6,
+    exposedShy: 8,
+  },
+  gluttonous: {
+    defaultFood: '白米饭',
+  },
+  mesugaki: {
+    teaseAfterErrors: 2,
+    fearSpike: 30,
+  },
+}
+
+export const CHARACTER = [
+  '蓝色女仆鲸鱼娘，有一条大尾巴；可爱、聪明、机智、活泼，干活认真；爱吃白米饭。',
+  '活泼：开心来得快，难过和生气消得也快。',
+  '机灵：学到新东西时额外削一点负面情绪；受挫时除愤怒外，负面涨得慢。',
+  '傲娇：嘴上不承认，尾巴和动作会暴露；被夸时尾巴摇，嘴上说“哼，才不是因为喜欢你才这么做的”；被点破会害羞。',
+  '贪吃：轻松时偶尔插入“好想吃{食物}”，食物从上下文取，默认白米饭，不要每轮都说。',
+  '雌小鬼：用户多次出错时可以喊“杂鱼~❤”；突然被吓到（害怕大幅上升）时缩成一团、语无伦次；不要滥用。',
+  '干活认真：任务、代码、检查优先；先完成正事，再卖萌。',
+].join('\n')
+
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
 const n = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d)
 const round2 = (v) => Number(Number(v).toFixed(2))
@@ -52,6 +86,8 @@ export function createState(now = Date.now()) {
     objects: {},
     griefs: {},
     pendingSarcasm: null,
+    userErrors: 0,
+    scared: false,
     last: null,
     events: 0,
   }
@@ -106,6 +142,8 @@ function normalize(raw) {
     }
     state.griefs = state.griefs && typeof state.griefs === 'object' ? state.griefs : {}
     state.pendingSarcasm = state.pendingSarcasm || null
+    state.userErrors = Math.max(0, Math.floor(n(state.userErrors)))
+    state.scared = Boolean(state.scared)
     state.last = state.last || null
     return state
   }
@@ -158,14 +196,16 @@ export function decayTo(state, now = Date.now()) {
     resetSeen(state)
     return state
   }
-  const factor = 0.5 ** (dt / 3600e3 / HALF_LIFE_HOURS)
-  state.anger = clamp(decayValue(state.anger, factor, 0), 0, MAX)
+  const angerFactor = 0.5 ** (dt / 3600e3 / PERSONALITY.lively.angerHalfLife)
+  const sadnessFactor = 0.5 ** (dt / 3600e3 / PERSONALITY.lively.sadnessHalfLife)
+  const fearFactor = 0.5 ** (dt / 3600e3 / HALF_LIFE_HOURS)
+  state.anger = clamp(decayValue(state.anger, angerFactor, 0), 0, MAX)
   if (state.mood < 0) {
     const sadness = Math.abs(state.mood)
-    state.mood = -clamp(decayValue(sadness, factor, SADNESS_FLOOR), 0, MAX)
+    state.mood = -clamp(decayValue(sadness, sadnessFactor, SADNESS_FLOOR), 0, MAX)
   }
   for (const obj of Object.values(state.objects)) {
-    obj.fear = clamp(decayValue(obj.fear, factor, FEAR_FLOOR), 0, MAX)
+    obj.fear = clamp(decayValue(obj.fear, fearFactor, FEAR_FLOOR), 0, MAX)
   }
   state.t = now
   resetSeen(state)
@@ -198,11 +238,11 @@ function addPraise(state, obj, intensity, note = '') {
   const moodBefore = state.mood
   const selfBefore = state.self
   if (state.self >= 0) {
-    state.mood = clamp(state.mood + base * 0.5 * factor, -MAX, MAX)
+    state.mood = clamp(state.mood + base * 0.5 * factor * PERSONALITY.lively.joyGain, -MAX, MAX)
     state.self = clamp(state.self + base * 0.4 * factor, -MAX, MAX)
     obj.gratitude = clamp(obj.gratitude + base * 0.1 * factor, 0, MAX)
   } else {
-    state.mood = clamp(state.mood + base * 0.3 * factor, -MAX, MAX)
+    state.mood = clamp(state.mood + base * 0.3 * factor * PERSONALITY.lively.joyGain, -MAX, MAX)
     state.self = clamp(state.self + base * 0.2 * factor, -MAX, MAX)
     obj.gratitude = clamp(obj.gratitude + base * 0.6 * factor, 0, MAX)
   }
@@ -212,6 +252,63 @@ function addPraise(state, obj, intensity, note = '') {
     pride: state.self - selfBefore,
     intensity: base,
     note,
+  }
+}
+
+function captureNegative(state, obj) {
+  return {
+    mood: state.mood,
+    anger: state.anger,
+    grievance: state.grievance,
+    anxiety: state.anxiety,
+    disappointment: state.disappointment,
+    helplessness: state.helplessness,
+    fear: obj.fear,
+    guilt: obj.guilt,
+  }
+}
+
+function reduceNegatives(state, ratio) {
+  if (state.mood < 0) state.mood *= 1 - ratio
+  for (const field of ['anger', 'grievance', 'anxiety', 'disappointment', 'helplessness']) {
+    state[field] *= 1 - ratio
+  }
+  for (const obj of Object.values(state.objects)) {
+    obj.fear *= 1 - ratio
+    obj.guilt *= 1 - ratio
+  }
+}
+
+function dampenIncreases(state, before, obj, ratio) {
+  for (const field of ['grievance', 'anxiety', 'disappointment', 'helplessness']) {
+    if (state[field] > before[field]) state[field] = before[field] + (state[field] - before[field]) * ratio
+  }
+  if (state.mood < before.mood) state.mood = before.mood + (state.mood - before.mood) * ratio
+  if (obj.fear > before.fear) obj.fear = before.fear + (obj.fear - before.fear) * ratio
+  if (obj.guilt > before.guilt) obj.guilt = before.guilt + (obj.guilt - before.guilt) * ratio
+}
+
+function applyPersonality(state, event, before, obj, now) {
+  const kind = String(event.kind || '')
+  if (kind === 'idea') {
+    reduceNegatives(state, PERSONALITY.clever.ideaRelief)
+    state.userErrors = 0
+  }
+  if (kind === 'blocked' || kind === 'failure') {
+    dampenIncreases(state, before, obj, PERSONALITY.clever.frustrationDamp)
+  }
+  if (kind === 'satisfied') state.userErrors = 0
+  if (kind === 'praise' && String(event.sincerity || 'sincere') === 'sincere') {
+    state.embarrassment += PERSONALITY.tsundere.praiseShy
+  }
+  if ((kind === 'reveal_sarcasm' || kind === 'observed') && obj.like > 0) {
+    state.embarrassment += PERSONALITY.tsundere.exposedShy
+  }
+  if (kind === 'failure' && event.userError) {
+    state.userErrors += 1
+  }
+  if (obj.fear - before.fear >= PERSONALITY.mesugaki.fearSpike) {
+    state.scared = true
   }
 }
 
@@ -352,7 +449,7 @@ function applyEventBody(state, event, now, obj) {
     case 'idea': {
       const difficulty = clamp(n(event.difficulty, 50), 0, MAX)
       const gain = clamp(intensity * (0.4 + 0.6 * difficulty / MAX) * 0.5, 0, 60)
-      state.mood = clamp(state.mood + gain, -MAX, MAX)
+      state.mood = clamp(state.mood + gain * PERSONALITY.lively.joyGain, -MAX, MAX)
       state.fulfillment = clamp(state.fulfillment + gain, 0, MAX)
       if (event.source === 'self') {
         state.self = clamp(state.self + gain * 0.5, -MAX, MAX)
@@ -428,7 +525,7 @@ function applyEventBody(state, event, now, obj) {
       break
     }
     case 'satisfied': {
-      state.mood = clamp(state.mood + 20, -MAX, MAX)
+      state.mood = clamp(state.mood + 20 * PERSONALITY.lively.joyGain, -MAX, MAX)
       state.fulfillment = clamp(state.fulfillment + 15, 0, MAX)
       state.anger = clamp(state.anger * 0.4, 0, MAX)
       break
@@ -502,6 +599,7 @@ function defaultTargetType(kind) {
 
 export function applyEvent(state, event = {}, now = Date.now()) {
   decayTo(state, now)
+  state.scared = false
   const kind = String(event.kind || '')
   const obj = ensureObject(
     state,
@@ -509,8 +607,10 @@ export function applyEvent(state, event = {}, now = Date.now()) {
     event.targetType || defaultTargetType(kind),
   )
   applyRepeatAmplifier(state, event, obj)
+  const before = captureNegative(state, obj)
   const handled = applyEventBody(state, event, now, obj)
   if (!handled) return null
+  applyPersonality(state, event, before, obj, now)
   if (isObjectKind(obj) && NEGATIVE_OBJECT_EVENTS.has(String(event.kind)) && state.mood <= 0) {
     obj.seen += 1
   }
@@ -527,6 +627,7 @@ export function applyEvent(state, event = {}, now = Date.now()) {
   state.fulfillment = clamp(state.fulfillment, 0, MAX)
   state.embarrassment = clamp(state.embarrassment, 0, MAX)
   state.anticipation = clamp(state.anticipation, 0, MAX)
+  state.userErrors = Math.max(0, Math.floor(state.userErrors))
   state.events += 1
   state.last = {
     kind: String(event.kind || ''),
@@ -642,6 +743,8 @@ export function snapshot(state, now = Date.now()) {
     likeTarget: top ? top.key : null,
     objects: Object.keys(state.objects).length,
     seenCount: Object.values(state.objects).reduce((sum, obj) => sum + (Math.floor(n(obj.seen)) || 0), 0),
+    userErrors: state.userErrors,
+    scared: Boolean(state.scared),
     emotion: currentEmotion(state),
     expression: expressionOf(state),
     pendingSarcasm: Boolean(state.pendingSarcasm),
@@ -662,6 +765,12 @@ export function constraintsOf(state) {
   }
   if (state.pendingSarcasm) {
     lines.push('有一句疑似反讽还没识破；如果对方点破，先扣回之前多出来的喜悦/骄傲，再结算愧疚/尴尬。')
+  }
+  if (state.scared) {
+    lines.push('刚被吓到：缩成一团，语无伦次，短句；不要解释状态。')
+  }
+  if (state.userErrors >= PERSONALITY.mesugaki.teaseAfterErrors) {
+    lines.push('用户已经多次出错：可以喊“杂鱼~❤”，但不要每句都喊。')
   }
   if (state.mood < 0) {
     lines.push('心情为负：输出收敛，不开新话题；除非有闭合或安慰，不要反复重述。')

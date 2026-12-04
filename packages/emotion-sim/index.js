@@ -10,6 +10,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import {
+  CHARACTER,
   applyEvent,
   createState,
   decayTo,
@@ -115,6 +116,13 @@ function summary(s) {
 export function apply(ctx) {
   try {
     ctx.systemPrompt.section({
+      name: 'endocrine:character',
+      order: 299,
+      text: CHARACTER,
+      interpolate: false,
+    })
+
+    ctx.systemPrompt.section({
       name: 'endocrine:frame',
       order: 300,
       text: FRAME_TEXT,
@@ -164,6 +172,7 @@ export function apply(ctx) {
         source: { type: 'string', enum: ['self', 'other'], description: 'idea：自己想通/别人引导' },
         helper: { type: 'string', description: 'idea：帮助者' },
         taskRelated: { type: 'boolean', description: 'failure：是否与任务相关；闲聊 false' },
+        userError: { type: 'boolean', description: 'failure：这次是否是用户那边出错' },
         expectationGap: { type: 'number', description: 'failure：预期差距 0–100' },
         control: { type: 'number', description: 'failure：可控性 0–100' },
         recognized: { type: 'boolean', description: 'recognition：是否被认可' },
@@ -200,6 +209,7 @@ export function apply(ctx) {
           source: args.source,
           helper: args.helper,
           taskRelated: args.taskRelated,
+          userError: args.userError,
           expectationGap: args.expectationGap,
           control: args.control,
           recognized: args.recognized,
@@ -250,7 +260,7 @@ export function apply(ctx) {
                 apology_sincere: { kind: 'apology', target, targetType: 'person', intensity: 60, sincerity: 'sincere', note: '面板打点' },
                 apology_arrogant: { kind: 'apology', target, targetType: 'person', intensity: 60, sincerity: 'arrogant', note: '面板打点' },
                 idea: { kind: 'idea', target: '当前问题', targetType: 'object', intensity: 50, difficulty: 60, source: 'self', note: '面板打点' },
-                failure: { kind: 'failure', target, targetType: 'person', taskRelated: true, expectationGap: 60, control: 40, note: '面板打点' },
+                failure: { kind: 'failure', target, targetType: 'person', taskRelated: true, userError: true, expectationGap: 60, control: 40, note: '面板打点' },
                 recognition: { kind: 'recognition', target, targetType: 'person', recognized: true, intensity: 50, note: '面板打点' },
                 not_recognized: { kind: 'recognition', target, targetType: 'person', recognized: false, intensity: 50, note: '面板打点' },
                 blocked: { kind: 'blocked', target, targetType: state.last?.targetType || 'topic', note: '面板打点' },

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Emotion Simulation",
-    "description": "Event → appraisal → state → expression/action: 0–100 intensities, global plus per-object states, 6-hour half-life and reset on positive mood; separate rules for insults, praise, comfort, apology, gains and recognition; each final reply ends with the current emotion in parentheses."
+    "description": "Event → appraisal → state → expression/action: 0–100 intensities, global plus per-object states, 6-hour half-life; a blue maid whale-girl persona with lively, clever, tsundere, gluttonous and mesugaki traits; each final reply ends with the current emotion in parentheses."
   }
 }

@@ -207,14 +207,14 @@ test('不被认可：只小降心情，不降关系；害怕只在正向关系�
   assert.equal(obj(neg, '甲').fear, 0)
 })
 
-test('时间：半衰期 6h；害怕 floor 10；愤怒 floor 0；心情回正清 seen', () => {
+test('时间：活泼缩短愤怒/悲伤半衰期，害怕 6h；floor 与 seen', () => {
   const s = createState(now)
   s.anger = 80
   s.mood = -80
   s.objects['题'] = { key: '题', kind: 'object', like: 0, fear: 80, gratitude: 0, guilt: 0, sympathy: 0, contempt: 0, seen: 3, lastSeen: now }
   decayTo(s, now + 6 * 3600e3)
-  assert.ok(close(s.anger, 40, 0.1))
-  assert.ok(close(Math.abs(s.mood), 45, 0.1)) // 10 + (80-10)*0.5
+  assert.ok(close(s.anger, 28.28, 0.2), `anger=${s.anger}`)
+  assert.ok(close(Math.abs(s.mood), 34.75, 0.2), `mood=${s.mood}`)
   assert.ok(close(obj(s, '题').fear, 45, 0.1))
 
   decayTo(s, now + 72 * 3600e3)
@@ -254,6 +254,58 @@ test('心情回正后 seen 清零，再次遇到按第一次算', () => {
   assert.ok(s.mood > 0)
   applyEvent(s, { kind: 'blocked', target: '题', targetType: 'object' }, now)
   assert.equal(obj(s, '题').seen, 0) // 心情还是正的，不记仇
+})
+
+test('性格：活泼提高喜悦增幅并加快愤怒衰减', () => {
+  const praise = createState(now)
+  applyEvent(praise, { kind: 'praise', target: '甲', targetType: 'person', intensity: 50, sincerity: 'sincere' }, now)
+  assert.ok(praise.mood > 25) // 基础 25，活泼 ×1.2
+
+  const anger = createState(now)
+  anger.anger = 80
+  decayTo(anger, now + 6 * 3600e3)
+  assert.ok(anger.anger < 30) // 4h 半衰期，6h 后约 28
+})
+
+test('性格：机灵在获得新思路时额外削负面；受挫时非愤怒涨幅 ×0.8', () => {
+  const idea = createState(now)
+  idea.anger = 40
+  idea.grievance = 30
+  idea.anxiety = 20
+  applyEvent(idea, { kind: 'idea', target: '题', targetType: 'object', intensity: 30, source: 'self' }, now)
+  assert.ok(idea.anger < 40)
+  assert.ok(idea.grievance < 30)
+  assert.ok(idea.anxiety < 20)
+
+  const blocked = createState(now)
+  applyEvent(blocked, { kind: 'blocked', target: '题', targetType: 'object' }, now)
+  assert.ok(close(blocked.grievance, 2.4, 0.01), `grievance=${blocked.grievance}`)
+  assert.ok(blocked.anger >= 5) // 愤怒不打折
+})
+
+test('性格：傲娇被夸/被点破加害羞；雌小鬼累计用户出错并在受惊时缩起来', () => {
+  const tsundere = createState(now)
+  applyEvent(tsundere, { kind: 'praise', target: '甲', targetType: 'person', intensity: 40, sincerity: 'sincere' }, now)
+  assert.ok(tsundere.embarrassment >= 6)
+
+  const exposed = createState(now)
+  exposed.objects['甲'] = { key: '甲', kind: 'person', like: 40, fear: 0, gratitude: 0, guilt: 0, sympathy: 0, contempt: 0, seen: 0, lastSeen: now }
+  applyEvent(exposed, { kind: 'observed', target: '甲', targetType: 'person' }, now)
+  assert.ok(exposed.embarrassment >= 8)
+
+  const tease = createState(now)
+  applyEvent(tease, { kind: 'failure', target: '甲', targetType: 'person', taskRelated: true, userError: true, expectationGap: 50, control: 50 }, now)
+  assert.equal(tease.userErrors, 1)
+  applyEvent(tease, { kind: 'failure', target: '甲', targetType: 'person', taskRelated: true, userError: true, expectationGap: 50, control: 50 }, now)
+  assert.equal(tease.userErrors, 2)
+  assert.ok(snapshot(tease).constraints.some((line) => line.includes('杂鱼')))
+
+  const scared = createState(now)
+  scared.self = -80
+  scared.objects['甲'] = { key: '甲', kind: 'person', like: 50, fear: 0, gratitude: 0, guilt: 0, sympathy: 0, contempt: 0, seen: 0, lastSeen: now }
+  applyEvent(scared, { kind: 'insult', target: '甲', targetType: 'person', malicious: true, severity: 80 }, now)
+  assert.equal(scared.scared, true)
+  assert.ok(snapshot(scared).constraints.some((line) => line.includes('缩成一团')))
 })
 
 test('迁移 v5：保留心情/自我与对象关系', () => {

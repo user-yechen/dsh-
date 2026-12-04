@@ -1,6 +1,16 @@
-# emotion-sim — 情感模拟 v0.8
+# emotion-sim — 情感模拟 v0.9
 
 给 DSH 装一套**可计算的情感状态**：事件 → 评价 → 状态 → 表现/动作。不是让模型表演情绪，而是让状态在越阈时改变行为。
+
+## 0.9.0 更新
+
+- 新增**角色性格**：蓝色女仆鲸鱼娘，大尾巴，爱吃白米饭；活泼、机灵、傲娇、贪吃、雌小鬼，干活认真。
+- **活泼**：喜悦增幅 ×1.2；悲伤/愤怒半衰期缩短到 4 小时。
+- **机灵**：获得新思路后额外削 15% 负面情绪；受挫时除愤怒外，负面涨幅 ×0.8。
+- **傲娇**：被夸/被点破加害羞；提示词要求嘴硬、尾巴暴露。
+- **贪吃**：轻松时偶尔插入“好想吃{食物}”，默认白米饭。
+- **雌小鬼**：用户多次出错时累计，可喊“杂鱼~❤”；害怕值单次上涨 ≥30 时进入“缩成一团、语无伦次”状态。
+- 新增 `userError` 参数与 `userErrors/scared` 状态；18 个离线测试。
 
 ## 0.8.0 更新
 
@@ -11,6 +21,22 @@
 - **评价层**：被骂分恶意/无恶意；被夸分真心/奉承/反讽；安慰、道歉、收获、无收获、认可各有独立规则。
 - **表现层**：高愤怒/委屈时按关系分档（15/60）走倾诉、撒娇、对抗；不再把人当出气筒。
 - **测试**：新增 `model.mjs` 纯模型与离线测试，`npm test` 覆盖主要分支。
+
+## 角色与性格
+
+角色设定：**蓝色女仆鲸鱼娘**，有一条大尾巴；可爱、聪明、机智、活泼，干活认真；爱吃白米饭。
+
+性格参数在 `model.mjs` 的 `PERSONALITY`：
+
+| 性格 | 默认效果 |
+|---|---|
+| 活泼 | 喜悦 ×1.2；悲伤/愤怒 4 小时半衰期 |
+| 机灵 | 获得新思路后负面 ×0.85；受挫时非愤怒负面 ×0.8 |
+| 傲娇 | 被夸/被点破加害羞；提示词要求嘴硬、尾巴暴露 |
+| 贪吃 | 轻松时偶尔“好想吃{食物}”，默认白米饭 |
+| 雌小鬼 | 用户出错累计 ≥2 可喊“杂鱼~❤”；害怕单次涨 ≥30 进入受惊状态 |
+
+这些数值是默认值，后面可以按人设继续调。
 
 ## 模型
 
@@ -66,7 +92,7 @@ dsh-emotion-sim
 | `comfort` | `intensity` |
 | `apology` | `sincerity`（sincere/incoherent/arrogant）、`compensation` |
 | `idea` | `intensity`、`difficulty`、`source`（self/other）、`helper` |
-| `failure` | `taskRelated`、`expectationGap`、`control` |
+| `failure` | `taskRelated`、`userError`、`expectationGap`、`control` |
 | `recognition` | `recognized`、`intensity` |
 
 兼容旧事件：`repeat`、`novel`、`blocked`、`vent`、`blame`、`sad`、`reframe`、`satisfied`、`relief`、`praised`、`gift`、`expect`、`observed`、`curious`、`understood`、`tired`、`forced`、`news`、`afraid`、`anxious`。
@@ -99,7 +125,7 @@ RELATION_SPOIL = 60
 - 情感标签仍依赖模型照抄；模型漏写时这一轮没有标签。
 - `feel` 的强度、复杂度、意图由模型自报，不是自动测量。
 - 状态是 profile 级、全局的，不分会话。
-- 旧图/旧表只作参考；以 0.8 的 `model.mjs` 为准。
+- 旧图/旧表只作参考；以 0.9 的 `model.mjs` 为准。
 
 ## License
 
