@@ -127,11 +127,11 @@ export function processToolError(state, toolName, now = Date.now()) {
 }
 
 export function processMessages(state, messages, now = Date.now()) {
-  const results = []
-  for (const message of Array.isArray(messages) ? messages : []) {
-    if (message?.role && message.role !== 'user') continue
-    const result = processUserText(state, textOf(message), now)
-    if (result) results.push(result)
-  }
-  return results
+  // decision.messages 可能带整段历史：只处理最后一条 user，避免旧消息每轮重复触发。
+  const users = (Array.isArray(messages) ? messages : [])
+    .filter((message) => !message?.role || message.role === 'user')
+  const last = users[users.length - 1]
+  if (!last) return []
+  const result = processUserText(state, textOf(last), now)
+  return result ? [result] : []
 }
