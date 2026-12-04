@@ -43,10 +43,12 @@ export const PERSONALITY = {
   },
   gluttonous: {
     defaultFood: '白米饭',
+    cooldown: 5,
   },
   mesugaki: {
     teaseAfterErrors: 2,
     fearSpike: 30,
+    cooldown: 10,
   },
 }
 
@@ -77,6 +79,8 @@ function keyOf(raw) {
 export function createState(now = Date.now()) {
   return {
     v: MODEL_VERSION,
+    personality: JSON.parse(JSON.stringify(PERSONALITY)),
+    mode: 'chat',
     t: now,
     energy: 100,
     mood: 0,
@@ -93,8 +97,11 @@ export function createState(now = Date.now()) {
     embarrassment: 0,
     anticipation: 0,
     objects: {},
+    nextObjectId: 0,
+    objectAmbiguity: null,
     griefs: {},
-    pendingSarcasm: null,
+    pendingSarcasms: [],
+    processedInputs: [],
     userErrors: 0,
     scared: false,
     turn: 0,
@@ -112,24 +119,42 @@ export function createState(now = Date.now()) {
 }
 
 function ensureObject(state, raw, kind = 'topic') {
-  const key = keyOf(raw)
-  if (!state.objects[key]) {
-    state.objects[key] = {
-      key,
-      kind: ['person', 'object', 'topic', 'self'].includes(kind) ? kind : 'topic',
-      like: 0,
-      fear: 0,
-      gratitude: 0,
-      guilt: 0,
-      sympathy: 0,
-      contempt: 0,
-      seen: 0,
-      lastSeen: 0,
-    }
-  } else if (kind && ['person', 'object', 'topic', 'self'].includes(kind)) {
-    state.objects[key].kind = kind
+  const name = keyOf(raw)
+  const matches = []
+  for (const obj of Object.values(state.objects)) {
+    if (!Array.isArray(obj.aliases)) obj.aliases = [obj.key]
+    if (obj.key === name || obj.aliases.includes(name)) matches.push(obj)
   }
-  state.objects[key].lastSeen = Date.now()
+  if (matches.length > 1) {
+    state.objectAmbiguity = { raw: name, keys: matches.map((obj) => obj.key).slice(0, 5) }
+    const chosen = matches[0]
+    chosen.lastSeen = Date.now()
+    return chosen
+  }
+  if (matches.length === 1) {
+    const obj = matches[0]
+    if (!obj.aliases.includes(name)) obj.aliases.push(name)
+    if (kind && ['person', 'object', 'topic', 'self'].includes(kind)) obj.kind = kind
+    state.objectAmbiguity = null
+    obj.lastSeen = Date.now()
+    return obj
+  }
+  state.nextObjectId = Math.max(0, Math.floor(n(state.nextObjectId))) + 1
+  const key = name
+  state.objects[key] = {
+    key,
+    aliases: [name],
+    kind: ['person', 'object', 'topic', 'self'].includes(kind) ? kind : 'topic',
+    like: 0,
+    fear: 0,
+    gratitude: 0,
+    guilt: 0,
+    sympathy: 0,
+    contempt: 0,
+    seen: 0,
+    lastSeen: Date.now(),
+  }
+  state.objectAmbiguity = null
   return state.objects[key]
 }
 
@@ -137,6 +162,16 @@ function normalize(raw) {
   if (!raw || typeof raw !== 'object') return null
   if (Number(raw.v) === MODEL_VERSION) {
     const state = { ...createState(n(raw.t, Date.now())), ...raw }
+    state.personality = {
+      ...createState(n(raw.t, Date.now())).personality,
+      ...(state.personality || {}),
+      lively: { ...PERSONALITY.lively, ...(state.personality?.lively || {}) },
+      clever: { ...PERSONALITY.clever, ...(state.personality?.clever || {}) },
+      tsundere: { ...PERSONALITY.tsundere, ...(state.personality?.tsundere || {}) },
+      gluttonous: { ...PERSONALITY.gluttonous, ...(state.personality?.gluttonous || {}) },
+      mesugaki: { ...PERSONALITY.mesugaki, ...(state.personality?.mesugaki || {}) },
+    }
+    state.mode = state.mode === 'work' ? 'work' : 'chat'
     state.energy = clamp(n(state.energy, 100), 0, 100)
     state.mood = clamp(n(state.mood), -MAX, MAX)
     state.self = clamp(n(state.self), -MAX, MAX)
@@ -144,9 +179,12 @@ function normalize(raw) {
       state[field] = clamp(n(state[field]), 0, MAX)
     }
     state.objects = state.objects && typeof state.objects === 'object' ? state.objects : {}
+    state.nextObjectId = Math.max(0, Math.floor(n(state.nextObjectId, Object.keys(state.objects).length)))
+    state.objectAmbiguity = state.objectAmbiguity || null
     for (const [key, obj] of Object.entries(state.objects)) {
       state.objects[key] = {
         key,
+        aliases: Array.isArray(obj?.aliases) ? [...new Set([key, ...obj.aliases.map(String)])] : [key],
         kind: ['person', 'object', 'topic', 'self'].includes(obj?.kind) ? obj.kind : 'topic',
         like: clamp(n(obj?.like), -MAX, MAX),
         fear: clamp(n(obj?.fear), 0, MAX),
@@ -159,7 +197,13 @@ function normalize(raw) {
       }
     }
     state.griefs = state.griefs && typeof state.griefs === 'object' ? state.griefs : {}
-    state.pendingSarcasm = state.pendingSarcasm || null
+    if (!Array.isArray(state.pendingSarcasms)) {
+      state.pendingSarcasms = state.pendingSarcasm ? [state.pendingSarcasm] : []
+    }
+    state.pendingSarcasm = undefined
+    state.processedInputs = Array.isArray(state.processedInputs)
+      ? state.processedInputs.map(String).slice(-100)
+      : []
     state.userErrors = Math.max(0, Math.floor(n(state.userErrors)))
     state.scared = Boolean(state.scared)
     state.turn = Math.max(0, Math.floor(n(state.turn)))
@@ -224,8 +268,8 @@ export function decayTo(state, now = Date.now()) {
     resetSeen(state)
     return state
   }
-  const angerFactor = 0.5 ** (dt / 3600e3 / PERSONALITY.lively.angerHalfLife)
-  const sadnessFactor = 0.5 ** (dt / 3600e3 / PERSONALITY.lively.sadnessHalfLife)
+  const angerFactor = 0.5 ** (dt / 3600e3 / state.personality.lively.angerHalfLife)
+  const sadnessFactor = 0.5 ** (dt / 3600e3 / state.personality.lively.sadnessHalfLife)
   const fearFactor = 0.5 ** (dt / 3600e3 / HALF_LIFE_HOURS)
   state.energy = clamp(state.energy + (dt / 3600e3) * 2, 0, 100)
   state.anger = clamp(decayValue(state.anger, angerFactor, 0), 0, MAX)
@@ -236,6 +280,7 @@ export function decayTo(state, now = Date.now()) {
   for (const obj of Object.values(state.objects)) {
     obj.fear = clamp(decayValue(obj.fear, fearFactor, FEAR_FLOOR), 0, MAX)
   }
+  state.pendingSarcasms = state.pendingSarcasms.filter((item) => item.expiresAt > state.turn)
   state.t = now
   resetSeen(state)
   return state
@@ -267,11 +312,11 @@ function addPraise(state, obj, intensity, note = '') {
   const moodBefore = state.mood
   const selfBefore = state.self
   if (state.self >= 0) {
-    state.mood = clamp(state.mood + base * 0.5 * factor * PERSONALITY.lively.joyGain, -MAX, MAX)
+    state.mood = clamp(state.mood + base * 0.5 * factor * state.personality.lively.joyGain, -MAX, MAX)
     state.self = clamp(state.self + base * 0.4 * factor, -MAX, MAX)
     obj.gratitude = clamp(obj.gratitude + base * 0.1 * factor, 0, MAX)
   } else {
-    state.mood = clamp(state.mood + base * 0.3 * factor * PERSONALITY.lively.joyGain, -MAX, MAX)
+    state.mood = clamp(state.mood + base * 0.3 * factor * state.personality.lively.joyGain, -MAX, MAX)
     state.self = clamp(state.self + base * 0.2 * factor, -MAX, MAX)
     obj.gratitude = clamp(obj.gratitude + base * 0.6 * factor, 0, MAX)
   }
@@ -293,6 +338,22 @@ export function advanceTurn(state, now = Date.now()) {
   return state.turn
 }
 
+const WORK_RE = /(解释|原理|为什么|代码|文件|生成|修改|删除|上传|实现|报错|测试|部署|重构|审查|文档|接口|配置)/i
+const CHAT_EXIT_RE = /(晚上吃什么|吃什么|聊点别的|先不弄|休息一下|换个话题|不做了|下班)/i
+
+/** 工作/闲聊判定：工作优先；无关的闲聊句可以退出工作模式。 */
+export function classifyMode(text, current = 'chat') {
+  const value = String(text || '')
+  if (CHAT_EXIT_RE.test(value)) return 'chat'
+  if (WORK_RE.test(value)) return 'work'
+  return current === 'work' ? 'work' : 'chat'
+}
+
+export function setMode(state, mode) {
+  state.mode = mode === 'work' ? 'work' : 'chat'
+  return state.mode
+}
+
 function gainTsundere(state, amount) {
   state.tsundereProgress = clamp(n(state.tsundereProgress) + amount, 0, MAX)
   if (!state.tsundereActive && state.tsundereProgress >= MAX && state.turn >= state.tsundereCheckTurn) {
@@ -304,7 +365,7 @@ function loseTsundere(state, amount) {
   state.tsundereProgress = clamp(n(state.tsundereProgress) - amount, 0, MAX)
   if (state.tsundereActive && state.tsundereProgress < MAX) {
     state.tsundereActive = false
-    state.tsundereCheckTurn = state.turn + PERSONALITY.tsundere.checkTurns
+    state.tsundereCheckTurn = state.turn + state.personality.tsundere.checkTurns
   }
 }
 
@@ -344,28 +405,28 @@ function dampenIncreases(state, before, obj, ratio) {
 function applyPersonality(state, event, before, obj, now) {
   const kind = String(event.kind || '')
   if (kind === 'idea') {
-    reduceNegatives(state, PERSONALITY.clever.ideaRelief)
+    reduceNegatives(state, state.personality.clever.ideaRelief)
     state.userErrors = 0
   }
   if (kind === 'blocked' || kind === 'failure') {
-    dampenIncreases(state, before, obj, PERSONALITY.clever.frustrationDamp)
+    dampenIncreases(state, before, obj, state.personality.clever.frustrationDamp)
   }
   if (kind === 'satisfied') state.userErrors = 0
   if (kind === 'praise' && String(event.sincerity || 'sincere') === 'sincere') {
-    state.embarrassment += PERSONALITY.tsundere.praiseShy
-    gainTsundere(state, PERSONALITY.tsundere.progressGain)
+    state.embarrassment += state.personality.tsundere.praiseShy
+    gainTsundere(state, state.personality.tsundere.progressGain)
   }
   if ((kind === 'reveal_sarcasm' || kind === 'observed') && obj.like > 0) {
-    state.embarrassment += PERSONALITY.tsundere.exposedShy
-    gainTsundere(state, PERSONALITY.tsundere.progressGain)
+    state.embarrassment += state.personality.tsundere.exposedShy
+    gainTsundere(state, state.personality.tsundere.progressGain)
   }
   if (kind === 'insult' || (kind === 'praise' && String(event.sincerity) === 'sarcasm')) {
-    loseTsundere(state, PERSONALITY.tsundere.progressLoss)
+    loseTsundere(state, state.personality.tsundere.progressLoss)
   }
   if (kind === 'failure' && event.userError) {
     state.userErrors += 1
   }
-  if (obj.fear - before.fear >= PERSONALITY.mesugaki.fearSpike) {
+  if (obj.fear - before.fear >= state.personality.mesugaki.fearSpike) {
     state.scared = true
   }
 }
@@ -439,14 +500,17 @@ function applyEventBody(state, event, now, obj) {
           obj.like = clamp(obj.like - 2, -MAX, MAX)
         } else {
           const applied = addPraise(state, obj, intensity, '疑似反讽但未识破')
-          state.pendingSarcasm = {
+          state.pendingSarcasms.push({
+            id: `sarcasm_${state.events + 1}_${now}`,
             key: obj.key,
             joy: applied.joy,
             pride: applied.pride,
             intensity,
             complexity: clamp(n(event.complexity, 50), 0, MAX),
             at: now,
-          }
+            turn: state.turn,
+            expiresAt: state.turn + 20,
+          })
         }
       } else {
         addPraise(state, obj, intensity, event.note)
@@ -455,12 +519,20 @@ function applyEventBody(state, event, now, obj) {
     }
 
     case 'reveal_sarcasm': {
-      const pending = state.pendingSarcasm
+      const nowTurn = state.turn
+      state.pendingSarcasms = state.pendingSarcasms.filter((item) => item.expiresAt > nowTurn)
+      let index = -1
+      if (event.target) {
+        index = state.pendingSarcasms.findIndex((item) => item.key === obj.key)
+      }
+      if (index < 0) index = state.pendingSarcasms.length - 1
+      const pending = index >= 0 ? state.pendingSarcasms[index] : null
       if (!pending) {
         state.anger = clamp(state.anger + 2, 0, MAX)
         if (state.angerTarget == null) state.angerTarget = obj.key
         break
       }
+      state.pendingSarcasms.splice(index, 1)
       state.mood = clamp(state.mood - n(pending.joy), -MAX, MAX)
       state.self = clamp(state.self - n(pending.pride), -MAX, MAX)
       const target = ensureObject(state, pending.key, event.targetType || 'person')
@@ -471,7 +543,6 @@ function applyEventBody(state, event, now, obj) {
       state.anger = clamp(state.anger + 2, 0, MAX)
       state.angerTarget = target.key
       target.like = clamp(target.like - 2, -MAX, MAX)
-      state.pendingSarcasm = null
       break
     }
 
@@ -507,7 +578,7 @@ function applyEventBody(state, event, now, obj) {
     case 'idea': {
       const difficulty = clamp(n(event.difficulty, 50), 0, MAX)
       const gain = clamp(intensity * (0.4 + 0.6 * difficulty / MAX) * 0.5, 0, 60)
-      state.mood = clamp(state.mood + gain * PERSONALITY.lively.joyGain, -MAX, MAX)
+      state.mood = clamp(state.mood + gain * state.personality.lively.joyGain, -MAX, MAX)
       state.fulfillment = clamp(state.fulfillment + gain, 0, MAX)
       if (event.source === 'self') {
         state.self = clamp(state.self + gain * 0.5, -MAX, MAX)
@@ -583,7 +654,7 @@ function applyEventBody(state, event, now, obj) {
       break
     }
     case 'satisfied': {
-      state.mood = clamp(state.mood + 20 * PERSONALITY.lively.joyGain, -MAX, MAX)
+      state.mood = clamp(state.mood + 20 * state.personality.lively.joyGain, -MAX, MAX)
       state.fulfillment = clamp(state.fulfillment + 15, 0, MAX)
       state.anger = clamp(state.anger * 0.4, 0, MAX)
       break
@@ -657,6 +728,7 @@ function defaultTargetType(kind) {
 
 export function applyEvent(state, event = {}, now = Date.now()) {
   decayTo(state, now)
+  if (event.mode) setMode(state, event.mode)
   state.scared = false
   const kind = String(event.kind || '')
   const obj = ensureObject(
@@ -806,7 +878,10 @@ export function snapshot(state, now = Date.now()) {
     like: round2(top ? top.like : 0),
     likeTarget: top ? top.key : null,
     objects: Object.keys(state.objects).length,
+    objectAmbiguity: state.objectAmbiguity,
     seenCount: Object.values(state.objects).reduce((sum, obj) => sum + (Math.floor(n(obj.seen)) || 0), 0),
+    mode: state.mode,
+    personality: state.personality,
     userErrors: state.userErrors,
     scared: Boolean(state.scared),
     tsundereProgress: round2(state.tsundereProgress),
@@ -816,7 +891,8 @@ export function snapshot(state, now = Date.now()) {
     turn: state.turn,
     emotion: currentEmotion(state),
     expression: expressionOf(state),
-    pendingSarcasm: Boolean(state.pendingSarcasm),
+    pendingSarcasm: state.pendingSarcasms.length > 0,
+    pendingSarcasmCount: state.pendingSarcasms.length,
     energy: Math.round(state.energy),
     events: state.events,
     last: state.last,
@@ -832,8 +908,13 @@ export function constraintsOf(state) {
   if (state.embarrassment >= BEHAVIOR_THRESHOLD) {
     lines.push(`尴尬 ${Math.round(state.embarrassment)}：回避被点破的细节，不要反复解释。`)
   }
-  if (state.pendingSarcasm) {
-    lines.push('有一句疑似反讽还没识破；如果对方点破，先扣回之前多出来的喜悦/骄傲，再结算愧疚/尴尬。')
+  const pendingSarcasms = state.pendingSarcasms.filter((item) => item.expiresAt > state.turn)
+  if (pendingSarcasms.length > 0) {
+    const names = [...new Set(pendingSarcasms.map((item) => item.key))].slice(0, 3).join('、')
+    lines.push(`有 ${pendingSarcasms.length} 条反讽还没识破（${names}）：点破时只扣对应那条的喜悦/骄傲，再结算愧疚/尴尬。`)
+  }
+  if (state.objectAmbiguity) {
+    lines.push(`对象重名（${state.objectAmbiguity.raw}）：先问清楚指的是哪一个，不要直接合并。`)
   }
   if (state.mood < 0) {
     lines.push('心情为负：输出收敛，不开新话题；除非有闭合或安慰，不要反复重述。')
@@ -841,41 +922,49 @@ export function constraintsOf(state) {
   if (state.anger >= DISPLAY_THRESHOLD && !state.angerTarget) {
     lines.push('愤怒有值但没有落点：先陈述阻塞，不要迁怒。')
   }
-  if (state.energy < 35) {
-    lines.push(`精力偏低（${Math.round(state.energy)}/100）：句子短一点，少卖萌，先做完当前事。`)
-  }
   return lines.slice(0, 6)
 }
 
 function personaHints(state) {
   const hints = []
+  if (state.mode === 'work') {
+    hints.push('认真模式：先完成任务/代码/检查；这轮不用傲娇、贪吃、雌小鬼口癖。')
+    if (state.scared) {
+      hints.push('刚被吓到：缩成一团，语无伦次，短句；不要解释状态。')
+      state.scared = false
+    }
+    return hints
+  }
 
   // 傲娇进度满 → 下一轮进入傲娇状态；持续 2 轮后进度减半并退出。
   if (!state.tsundereActive && state.tsundereProgress >= MAX
     && state.turn >= state.tsundereCheckTurn && state.turn >= state.tsundereReadyTurn) {
     state.tsundereActive = true
-    state.tsundereHoldUntil = state.turn + PERSONALITY.tsundere.holdTurns
+    state.tsundereHoldUntil = state.turn + state.personality.tsundere.holdTurns
     hints.push('傲娇状态：这轮可以嘴硬一句（“才不是…”），只一句，尾巴会出卖你。')
   } else if (state.tsundereActive) {
     if (state.turn >= state.tsundereHoldUntil) {
       state.tsundereProgress = state.tsundereProgress / 2
       state.tsundereActive = false
-      state.tsundereCheckTurn = state.turn + PERSONALITY.tsundere.checkTurns
+      state.tsundereCheckTurn = state.turn + state.personality.tsundere.checkTurns
     } else {
       hints.push('傲娇状态：嘴硬一点，别解释；尾巴/动作可以暴露。')
     }
   }
   if (state.mood >= 20 && state.gluttonyCooldown <= 0) {
     hints.push('心情好：可以偶尔插入一句“好想吃{食物}”，食物从上下文取，默认白米饭；只一句。')
-    state.gluttonyCooldown = 5
+    state.gluttonyCooldown = state.personality.gluttonous.cooldown
   }
   if (state.scared) {
     hints.push('刚被吓到：缩成一团，语无伦次，短句；不要解释状态。')
     state.scared = false // 只提示一轮，下一轮恢复
   }
-  if (state.userErrors >= PERSONALITY.mesugaki.teaseAfterErrors && state.mesugakiCooldown <= 0) {
+  if (state.userErrors >= state.personality.mesugaki.teaseAfterErrors && state.mesugakiCooldown <= 0) {
     hints.push('用户已经多次出错：可以喊“杂鱼~❤”，只一句，不要每句都喊。')
-    state.mesugakiCooldown = 10
+    state.mesugakiCooldown = state.personality.mesugaki.cooldown
+  }
+  if (state.energy < 35) {
+    hints.push(`精力偏低（${Math.round(state.energy)}/100）：闲聊里句子短一点、少卖萌；工作模式不受影响。`)
   }
   return hints
 }

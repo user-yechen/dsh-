@@ -52,6 +52,22 @@ window.__ModuleLoader__.load({
       { action: 'forced', label: '被坚持' },
     ]
 
+    const CONFIG_FIELDS = [
+      { group: 'lively', key: 'joyGain', label: '喜悦增幅', step: 0.05, min: 0.5, max: 2, tip: '每次开心事件增加的喜悦倍率' },
+      { group: 'lively', key: 'sadnessHalfLife', label: '悲伤半衰期', step: 1, min: 1, max: 24, tip: '悲伤自然回落所需的小时数（越短消得越快）' },
+      { group: 'lively', key: 'angerHalfLife', label: '愤怒半衰期', step: 1, min: 1, max: 24, tip: '愤怒自然回落所需的小时数' },
+      { group: 'clever', key: 'ideaRelief', label: '新知识削负面', step: 0.05, min: 0, max: 1, tip: '获得新思路时额外削掉的负面比例，例如 0.15 = 15%' },
+      { group: 'clever', key: 'frustrationDamp', label: '受挫负面倍率', step: 0.05, min: 0, max: 1, tip: '受挫时除愤怒外，其他负面涨幅的倍率' },
+      { group: 'tsundere', key: 'progressGain', label: '被夸积攒', step: 1, min: 1, max: 50, tip: '每次被夸增加的傲娇进度' },
+      { group: 'tsundere', key: 'progressLoss', label: '被骂回退', step: 1, min: 1, max: 50, tip: '每次被骂减少的傲娇进度' },
+      { group: 'tsundere', key: 'holdTurns', label: '傲娇持续轮', step: 1, min: 1, max: 5, tip: '傲娇状态持续几轮后进度减半并退出' },
+      { group: 'tsundere', key: 'checkTurns', label: '傲娇复查轮', step: 1, min: 1, max: 30, tip: '傲娇退出后隔几轮再判断是否重新触发' },
+      { group: 'gluttonous', key: 'cooldown', label: '贪吃冷却', step: 1, min: 0, max: 30, tip: '两次“好想吃”之间至少隔几轮' },
+      { group: 'mesugaki', key: 'teaseAfterErrors', label: '杂鱼触发次数', step: 1, min: 1, max: 10, tip: '用户累计出错几次后可以喊“杂鱼~❤”' },
+      { group: 'mesugaki', key: 'fearSpike', label: '受惊阈值', step: 1, min: 1, max: 100, tip: '单次害怕上涨多少进入“缩成一团”状态' },
+      { group: 'mesugaki', key: 'cooldown', label: '雌小鬼冷却', step: 1, min: 0, max: 30, tip: '两次“杂鱼~❤”之间至少隔几轮' },
+    ]
+
     const KIND_LABEL = {
       insult: '被骂', praise: '被夸', reveal_sarcasm: '点破反讽', comfort: '被安慰',
       apology: '道歉', idea: '收获新思路', failure: '无收获', recognition: '认可',
@@ -136,6 +152,22 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const saveConfig = async (field, value) => {
+        const number = Number(value)
+        if (!Number.isFinite(number)) return
+        try {
+          const res = await fetch('/emotion-sim', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'config', config: { [field.group]: { [field.key]: number } } }),
+          })
+          const body = await res.json()
+          if (body && body.state) setState(body.state)
+        } catch {
+          /* 忽略 */
+        }
+      }
+
       const energy = state ? state.energy : null
       const moodLabel = state === null
         ? '情感'
@@ -209,7 +241,41 @@ window.__ModuleLoader__.load({
             h('div', { key: 'objects', style: { marginTop: 6, opacity: 0.7, fontVariantNumeric: 'tabular-nums' } },
               `害怕 ${state.fearTarget || '—'} ${Number(state.fear || 0).toFixed(2)} · 喜欢 ${state.likeTarget || '—'} ${Number(state.like || 0).toFixed(2)} · 感激 ${state.gratitudeTarget || '—'} ${Number(state.gratitude || 0).toFixed(2)} · 愧疚 ${state.guiltTarget || '—'} ${Number(state.guilt || 0).toFixed(2)}`),
             h('div', { key: 'role', style: { marginTop: 2, opacity: 0.7 } },
-              `傲娇 ${Number(state.tsundereProgress || 0).toFixed(1)}${state.tsundereActive ? ' · 状态中' : ''} · 贪吃冷却 ${state.gluttonyCooldown || 0} · 雌小鬼冷却 ${state.mesugakiCooldown || 0}${state.userErrors ? ` · 用户出错 ${state.userErrors}` : ''}${state.scared ? ' · 受惊' : ''}`),
+              `模式 ${state.mode === 'work' ? '工作' : '闲聊'} · 傲娇 ${Number(state.tsundereProgress || 0).toFixed(1)}${state.tsundereActive ? ' · 状态中' : ''} · 贪吃冷却 ${state.gluttonyCooldown || 0} · 雌小鬼冷却 ${state.mesugakiCooldown || 0}${state.userErrors ? ` · 用户出错 ${state.userErrors}` : ''}${state.scared ? ' · 受惊' : ''}`),
+            h('details', { key: 'config', style: { marginTop: 6 } }, [
+              h('summary', { key: 's', style: { cursor: 'pointer', opacity: 0.7 } }, '性格参数'),
+              h('div', { key: 'g', style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px 12px', marginTop: 6 } },
+                CONFIG_FIELDS.map((field) => {
+                  const value = state.personality?.[field.group]?.[field.key]
+                  return h('label', {
+                    key: `${field.group}.${field.key}`,
+                    title: field.tip,
+                    style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 11 },
+                  }, [
+                    h('span', { key: 'l', style: { flex: 1, opacity: 0.7 } }, field.label),
+                    h('input', {
+                      key: 'i',
+                      type: 'number',
+                      defaultValue: value,
+                      step: field.step,
+                      min: field.min,
+                      max: field.max,
+                      style: {
+                        width: 58,
+                        padding: '2px 4px',
+                        borderRadius: 4,
+                        border: '1px solid var(--dsw-alias-border, rgba(127,127,127,.28))',
+                        background: 'transparent',
+                        color: 'inherit',
+                      },
+                      onBlur: (event) => saveConfig(field, event.target.value),
+                      onKeyDown: (event) => {
+                        if (event.key === 'Enter') event.currentTarget.blur()
+                      },
+                    }),
+                  ])
+                })),
+            ]),
             h('div', { key: 'emotion', style: { marginTop: 6, opacity: 0.85 } },
               `当前情感：${state.emotion || '—'}（回复结尾写作（${state.emotion || '—'}））`),
             h('div', { key: 'last', style: { marginTop: 2, opacity: 0.7 } }, state.last
@@ -218,7 +284,8 @@ window.__ModuleLoader__.load({
             h('div', { key: 'ten', style: { marginTop: 2, opacity: 0.7 } },
               `表现 ${state.expression || '正常表达'}${state.angerTarget ? ` · 怒指向 ${state.angerTarget}` : ''}`),
             state.pendingSarcasm
-              ? h('div', { key: 'sarcasm', style: { marginTop: 2, opacity: 0.8 } }, '有一句反讽还没识破')
+              ? h('div', { key: 'sarcasm', style: { marginTop: 2, opacity: 0.8 } },
+                `${state.pendingSarcasmCount || 1} 条反讽还没识破`)
               : null,
             state.constraints && state.constraints.length
               ? h('div', { key: 'c', style: { marginTop: 4, opacity: 0.8 } }, `约束：${state.constraints.length} 条生效`)

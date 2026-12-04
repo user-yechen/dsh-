@@ -109,6 +109,13 @@ test('Host 插件注册 feel、提示词和状态路由', async () => {
     const afterTurn = await request(made.handler, 'GET')
     assert.equal(afterTurn.body.state.turn, beforeTurn + 1)
 
+    const config = await request(made.handler, 'POST', {
+      action: 'config',
+      config: { lively: { joyGain: 1.5 } },
+    })
+    assert.equal(config.status, 200)
+    assert.equal(config.body.state.personality.lively.joyGain, 1.5)
+
     const unknown = await request(made.handler, 'POST', { action: 'nope' })
     assert.equal(unknown.status, 400)
   } finally {

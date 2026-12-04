@@ -19,6 +19,7 @@ import {
   renderContext,
   snapshot,
 } from './model.mjs'
+import { processMessages, processToolError } from './auto.mjs'
 
 export const name = 'dsh-emotion-sim'
 export const inject = ['systemPrompt', 'tools', 'webServer']
@@ -77,6 +78,27 @@ function saveState() {
   }
 }
 
+function mergePersonality(current, patch = {}) {
+  const next = JSON.parse(JSON.stringify(current))
+  const groups = {
+    lively: { joyGain: [0.5, 2], sadnessHalfLife: [1, 24], angerHalfLife: [1, 24] },
+    clever: { ideaRelief: [0, 1], frustrationDamp: [0, 1] },
+    tsundere: { praiseShy: [0, 50], exposedShy: [0, 50], progressGain: [1, 50], progressLoss: [1, 50], holdTurns: [1, 5], checkTurns: [1, 30] },
+    gluttonous: { cooldown: [0, 30] },
+    mesugaki: { teaseAfterErrors: [1, 10], fearSpike: [1, 100], cooldown: [0, 30] },
+  }
+  for (const [group, fields] of Object.entries(groups)) {
+    const values = patch[group]
+    if (!values || typeof values !== 'object') continue
+    for (const [field, [lo, hi]] of Object.entries(fields)) {
+      const value = Number(values[field])
+      if (!Number.isFinite(value)) continue
+      next[group][field] = Math.min(hi, Math.max(lo, value))
+    }
+  }
+  return next
+}
+
 const KINDS = [
   'insult', 'praise', 'reveal_sarcasm', 'comfort', 'apology', 'idea', 'failure', 'recognition',
   'repeat', 'novel', 'blocked', 'vent', 'blame', 'sad', 'reframe', 'satisfied', 'relief',
@@ -87,7 +109,8 @@ const KINDS = [
 const FRAME_TEXT = [
   '【情感状态】上面那行是内部读数，不是台词；除了每轮最后一行的小括号，不要复述或解释它。',
   '【当前情感】每轮最终回复的最后一行用中文全角小括号写标签，例如（有点生气）、（很开心）；只抄读数里的“当前情感”，不解释、不加标点；还在调用工具的那条消息不写。',
-  '读数只用于两件事：越阈时遵守 [约束]；确实发生了值得记的事件时调用 feel 记一次。没有事件就不调用，不要为了记录而记录。',
+  '读数只用于两件事：越阈时遵守 [约束]；Host 会自动从用户消息和工具结果里提取事件，你不需要为了记情绪反复调 feel。feel 只用于自动提取漏掉的高歧义场景（比如一句话里的反讽、复杂评价），没有就先不调。',
+  '工作/闲聊：需要细致讲知识点、生成/修改/删除/上传文件时进入工作模式；一句与当前内容无关的话（如“晚上吃什么”）可以退出。工作模式先做正事，不用傲娇/贪吃/雌小鬼口癖。',
   '事件口径：被骂用 insult（malicious=true 恶意 / false 无恶意）；被夸用 praise（sincerity=sincere / flattery / sarcasm）；反讽被点破用 reveal_sarcasm；安慰用 comfort；道歉用 apology（sincerity=sincere / incoherent / arrogant）；收获新思路用 idea；无收获用 failure（闲聊 taskRelated=false，问题失败 true）；认可用 recognition（recognized=true/false）。',
   '被骂：恶意 + 骄傲 → 愤怒；恶意 + 自卑 → 害怕/委屈/悲伤；喜欢越高，悲伤越大；对对方负向时悲伤转愤怒；恶意不推愧疚/羞耻。无恶意：愧疚随事件复杂度下降；害怕只在“对对方有正向情感”时出现；骂得比错误更狠会产生少量愤怒。',
   '被夸：真心夸按自我轴结算；自卑时感激为主，同时自我轴小幅修复；奉承不涨喜悦/骄傲、只涨尴尬并降关系。反讽当场识破不涨尴尬；误认成夸后点破，先全额扣回之前加的喜悦/骄傲，再结算愧疚/尴尬/愤怒，点破轮不再额外扣。',
@@ -151,6 +174,28 @@ export function apply(ctx) {
         advanceTurn(state, Date.now())
         saveState()
       }), 'endocrine: turn clock')
+
+      ctx.effect(() => ctx.on('agent/pre-step', (decision, next) => {
+        try {
+          processMessages(state, decision?.messages || [], Date.now())
+          saveState()
+        } catch {
+          /* 自动提取失败不影响主流程 */
+        }
+        return typeof next === 'function' ? next() : undefined
+      }), 'endocrine: auto events')
+
+      ctx.effect(() => ctx.on('tools/result', (exec, result) => {
+        try {
+          if (result?.error || result?.isError || result?.ok === false) {
+            const toolName = exec?.tool?.name || exec?.name || exec?.toolName || '工具'
+            processToolError(state, toolName, Date.now())
+            saveState()
+          }
+        } catch {
+          /* 自动提取失败不影响主流程 */
+        }
+      }), 'endocrine: tool events')
     }
 
     ctx.tools.register(defineTool({
@@ -257,6 +302,11 @@ export function apply(ctx) {
               const action = payload && payload.action
               if (action === 'reset') {
                 state = createState(Date.now())
+                saveState()
+                return reply(200, { ok: true, state: snapshot(state) })
+              }
+              if (action === 'config') {
+                state.personality = mergePersonality(state.personality, payload.config || {})
                 saveState()
                 return reply(200, { ok: true, state: snapshot(state) })
               }
