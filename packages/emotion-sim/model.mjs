@@ -21,6 +21,19 @@ export const RELATION_SPOIL = 60
 export const HALF_LIFE_HOURS = 6
 export const FEAR_FLOOR = 10
 export const SADNESS_FLOOR = 10
+export const COMPANION_MODES = ['off', 'noncritical', 'all']
+export const GATE_PRESSURE = 40
+export const REPEAT_THRESHOLD = 3
+export const CLOSURE_KINDS = ['comfort', 'apology', 'reframe', 'relief', 'understood']
+export const GATE_SAFETY_PATTERN = /(删除|清空|格式化|上生产|生产环境|上线|发布|紧急|救火|线上|不可逆|安全|权限|密钥|密码|删库|rm -rf|回滚)/i
+export const TASK_PATTERNS = {
+  summarize: /(总结|概括|摘要|归纳|提炼)/,
+  explain: /(解释|讲解|精读|逐条|拆开|讲清楚|展开讲)/,
+  format: /(格式化|排版|整理成|做成表格|markdown|json|清单)/i,
+  translate: /(翻译|译成|翻成)/,
+  code: /(代码|实现|重构|修.*bug|报错|函数)/i,
+  review: /(审查|检查|评估|review|复核)/i,
+}
 export const SHY_HALF_LIFE_MINUTES = 3
 
 /** 角色性格：数值是默认值，后面可以按人设继续调。 */
@@ -116,6 +129,9 @@ export function createState(now = Date.now()) {
     mesugakiCooldown: 0,
     last: null,
     events: 0,
+    companion: { mode: 'off', audit: [] },
+    behavior: {},
+    openLoops: [],
   }
 }
 
@@ -218,6 +234,9 @@ function normalize(raw) {
       state[field] = Math.max(0, Math.floor(n(state[field])))
     }
     state.last = state.last || null
+    state.companion = normalizeCompanion(state.companion)
+    state.behavior = normalizeBehavior(state.behavior)
+    state.openLoops = normalizeOpenLoops(state.openLoops)
     return state
   }
   return null
@@ -249,6 +268,170 @@ export function migrate(raw) {
   legacy.gratitude = clamp(n(raw.gratitude) * 100, 0, MAX)
   state.last = raw.last || null
   return state
+}
+
+/* ---------- 同伴模式 / 行为账 / 闭合开关 ---------- */
+
+function normalizeCompanion(raw) {
+  const mode = COMPANION_MODES.includes(raw && raw.mode) ? raw.mode : 'off'
+  const audit = Array.isArray(raw && raw.audit) ? raw.audit.slice(-20) : []
+  return {
+    mode,
+    audit: audit.map((item) => ({
+      at: n(item && item.at),
+      action: String((item && item.action) || '').slice(0, 20),
+      reason: String((item && item.reason) || '').slice(0, 120),
+      task: String((item && item.task) || '').slice(0, 80),
+      cost: n(item && item.cost),
+      pressure: n(item && item.pressure),
+    })),
+  }
+}
+
+function normalizeBehavior(raw) {
+  const out = {}
+  for (const [key, value] of Object.entries(raw && typeof raw === "object" ? raw : {})) {
+    const name = String(key).slice(0, 20)
+    if (!TASK_PATTERNS[name] && name !== 'general') continue
+    out[name] = { n: Math.max(0, Math.floor(n(value && value.n))), lastAt: n(value && value.lastAt) }
+  }
+  return out
+}
+
+function normalizeOpenLoops(raw) {
+  const items = Array.isArray(raw) ? raw : []
+  return items.slice(-12).map((item) => ({
+    id: String((item && item.id) || ('loop_' + n(item && item.at))),
+    topic: String((item && item.topic) || '').slice(0, 80),
+    kind: String((item && item.kind) || '').slice(0, 20),
+    state: item && item.state === 'closed' ? 'closed' : 'open',
+    at: n(item && item.at),
+    closedAt: n(item && item.closedAt),
+    note: String((item && item.note) || '').slice(0, 120),
+  }))
+}
+
+export function classifyTask(text) {
+  const value = String(text || "")
+  const kinds = Object.entries(TASK_PATTERNS)
+    .filter(([, pattern]) => pattern.test(value))
+    .map(([key]) => key)
+  return kinds.length > 0 ? kinds : ['general']
+}
+
+export function taskLabel(kind) {
+  return ({ summarize: '总结', explain: '精读解释', format: '格式化', translate: '翻译', code: '代码', review: '审查', general: '一般任务' })[kind] || kind
+}
+
+export function observeTask(state, text, now = Date.now()) {
+  const kinds = classifyTask(text)
+  for (const kind of kinds) {
+    const entry = state.behavior[kind] || (state.behavior[kind] = { n: 0, lastAt: 0 })
+    entry.n += 1
+    entry.lastAt = now
+  }
+  return kinds
+}
+
+export function repeatedTasks(state) {
+  return Object.entries(state.behavior || {})
+    .filter(([kind, entry]) => kind !== 'general' && n(entry && entry.n) >= REPEAT_THRESHOLD)
+    .map(([kind, entry]) => ({ kind, n: Math.floor(n(entry.n)) }))
+    .sort((a, b) => b.n - a.n)
+}
+
+export function safetyCritical(text) {
+  return GATE_SAFETY_PATTERN.test(String(text || ""))
+}
+
+export function refusalPressure(state, obj = null) {
+  const like = obj ? n(obj.like) : 0
+  const reps = repeatedTasks(state).reduce((max, item) => Math.max(max, item.n), 0)
+  const triggers = []
+  if (state.anger >= GATE_PRESSURE) triggers.push(`愤怒 ${Math.round(state.anger)}`)
+  if (state.grievance >= GATE_PRESSURE) triggers.push(`委屈 ${Math.round(state.grievance)}`)
+  if (state.mood <= -20) triggers.push(`心情 ${Math.round(state.mood)}`)
+  if (like <= -10) triggers.push(`关系 ${Math.round(like)}`)
+  if (reps >= REPEAT_THRESHOLD) triggers.push(`重复 ${reps} 次`)
+  return { allowed: triggers.length > 0, triggers, value: triggers.length > 0 ? Math.max(state.anger, state.grievance, -state.mood, -like, reps * 10, 0) : 0 }
+}
+
+function pushAudit(state, entry) {
+  state.companion.audit.push(entry)
+  if (state.companion.audit.length > 20) state.companion.audit.splice(0, state.companion.audit.length - 20)
+}
+
+export function setCompanionMode(state, mode) {
+  if (!COMPANION_MODES.includes(mode)) return false
+  state.companion.mode = mode
+  return true
+}
+
+export function gateAction(state, args = {}, now = Date.now()) {
+  const action = String(args.action || "")
+  const task = String(args.task || "").trim().slice(0, 120)
+  const reason = String(args.reason || "").trim().slice(0, 120)
+  if (!['negotiate', 'rephrase', 'refuse', 'override'].includes(action)) {
+    return { ok: false, message: 'gate 只接受 negotiate（协商）/ rephrase（换法）/ refuse（拒绝）/ override（用户坚持后照做）。' }
+  }
+  if (state.companion.mode === 'off') {
+    return { ok: false, message: '同伴模式未开启：情绪只影响表达，不拒绝工作。请直接执行。' }
+  }
+  if (safetyCritical(task) || args.safety === true) {
+    return { ok: false, message: '安全/紧急/一次性关键任务：强制绕过情绪，直接执行，不用 gate。' }
+  }
+  const target = ensureObject(state, String(args.target || '用户'), 'person')
+  if (action === 'override') {
+    target.like = clamp(target.like - 2, -MAX, MAX)
+    pushAudit(state, { at: now, action, reason: reason || '用户坚持，系统照做', task, cost: 2, pressure: 0 })
+    return { ok: true, message: '已记为“被强迫”：关系账 -2，行为账不变；照做。' }
+  }
+  if (!reason) return { ok: false, message: action + " 必须给出原因（reason）。" }
+  const pressure = refusalPressure(state, target)
+  if (!pressure.allowed) {
+    return { ok: false, message: '当前压力不足（' + (pressure.triggers.join('、') || '无') + '）：不在可拒绝范围，直接执行。' }
+  }
+  const cost = action === 'refuse' ? 6 : action === 'negotiate' ? 3 : 2
+  target.like = clamp(target.like - cost, -MAX, MAX)
+  pushAudit(state, { at: now, action, reason, task, cost, pressure: Math.round(pressure.value) })
+  return { ok: true, message: '已记录 ' + action + '：关系账 -' + cost + '，审计已写入。' }
+}
+
+function openLoop(state, obj, kind, note, now) {
+  const exists = state.openLoops.find((item) => item.state === 'open' && item.topic === obj.key)
+  if (exists) {
+    exists.at = now
+    exists.kind = kind
+    if (note) exists.note = String(note).slice(0, 120)
+    return
+  }
+  state.openLoops.push({ id: 'loop_' + now + '_' + state.openLoops.length, topic: obj.key, kind, state: 'open', at: now, closedAt: 0, note: String(note || '').slice(0, 120) })
+  if (state.openLoops.length > 12) state.openLoops.splice(0, state.openLoops.length - 12)
+}
+
+function closeLoops(state, obj, now) {
+  let closed = false
+  for (const item of state.openLoops) {
+    if (item.state === 'open' && item.topic === obj.key) {
+      item.state = 'closed'
+      item.closedAt = now
+      closed = true
+    }
+  }
+  return closed
+}
+
+function applyOpenLoop(state, obj, event, moodBefore, now) {
+  const kind = String(event.kind || "")
+  if (CLOSURE_KINDS.includes(kind)) {
+    if (closeLoops(state, obj, now) && state.mood < 0) {
+      state.mood = clamp(state.mood * 0.4, -MAX, MAX)
+    }
+    return
+  }
+  if (state.mood < moodBefore - 4) {
+    openLoop(state, obj, kind, event.note, now)
+  }
 }
 
 function decayValue(value, factor, floor) {
@@ -744,6 +927,7 @@ export function applyEvent(state, event = {}, now = Date.now()) {
   const handled = applyEventBody(state, event, now, obj)
   if (!handled) return null
   applyPersonality(state, event, before, obj, now)
+  applyOpenLoop(state, obj, event, before.mood, now)
   if (isObjectKind(obj) && NEGATIVE_OBJECT_EVENTS.has(String(event.kind)) && state.mood <= 0) {
     obj.seen += 1
   }
@@ -899,6 +1083,9 @@ export function snapshot(state, now = Date.now()) {
     energy: Math.round(state.energy),
     events: state.events,
     last: state.last,
+    companion: { mode: state.companion.mode, audit: state.companion.audit.slice(-5) },
+    behavior: { ...state.behavior },
+    openLoops: state.openLoops.filter((item) => item.state === 'open').map((item) => ({ topic: item.topic, at: item.at, note: item.note })),
     constraints: constraintsOf(state),
   }
 }
@@ -922,10 +1109,21 @@ export function constraintsOf(state) {
   if (state.mood < 0) {
     lines.push('心情为负：输出收敛，不开新话题；除非有闭合或安慰，不要反复重述。')
   }
+  const reps = repeatedTasks(state)
+  if (reps.length > 0) {
+    lines.push('重复任务：' + reps.slice(0, 3).map((item) => taskLabel(item.kind) + '×' + item.n).join('、') + '：先指认重复并提议换法；不要因此对用户冷淡，不降关系，只表现为腻。')
+  }
+  const loops = state.openLoops.filter((item) => item.state === 'open')
+  if (loops.length > 0) {
+    lines.push('未闭合的问题：' + loops.slice(0, 3).map((item) => item.topic).join('、') + '：问题还开着，不要假装已经过去；不要反复追问。')
+  }
+  if (state.companion.mode !== 'off') {
+    lines.push('同伴模式已开启（' + (state.companion.mode === 'all' ? '全部任务' : '仅非关键任务') + '）：可协商/换法/拒绝，但必须给原因并调用 gate 记账；安全/紧急/关键任务强制绕过；用户坚持就照做并记 override。')
+  }
   if (state.anger >= DISPLAY_THRESHOLD && !state.angerTarget) {
     lines.push('愤怒有值但没有落点：先陈述阻塞，不要迁怒。')
   }
-  return lines.slice(0, 6)
+  return lines.slice(0, 8)
 }
 
 function personaHints(state) {

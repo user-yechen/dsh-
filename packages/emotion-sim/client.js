@@ -52,6 +52,12 @@ window.__ModuleLoader__.load({
       { action: 'forced', label: '被坚持' },
     ]
 
+    const COMPANION_MODES = [
+      { value: 'off', label: '关闭' },
+      { value: 'noncritical', label: '仅非关键' },
+      { value: 'all', label: '全部任务' },
+    ]
+
     const CONFIG_FIELDS = [
       { group: 'lively', key: 'joyGain', label: '喜悦增幅', step: 0.05, min: 0.5, max: 2, tip: '每次开心事件增加的喜悦倍率' },
       { group: 'lively', key: 'sadnessHalfLife', label: '悲伤半衰期', step: 1, min: 1, max: 24, tip: '悲伤自然回落所需的小时数（越短消得越快）' },
@@ -115,6 +121,7 @@ window.__ModuleLoader__.load({
       const [open, setOpen] = useState(false)
       const [state, setState] = useState(null)
       const [busy, setBusy] = useState(false)
+      const [pendingMode, setPendingMode] = useState(null)
 
       useEffect(() => {
         let alive = true
@@ -149,6 +156,25 @@ window.__ModuleLoader__.load({
           /* 忽略 */
         } finally {
           setBusy(false)
+        }
+      }
+
+      const changeMode = async (mode) => {
+        if (busy) return
+        setBusy(true)
+        try {
+          const res = await fetch('/emotion-sim', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'companion', mode }),
+          })
+          const body = await res.json()
+          if (body && body.state) setState(body.state)
+        } catch {
+          /* 忽略 */
+        } finally {
+          setBusy(false)
+          setPendingMode(null)
         }
       }
 
@@ -240,6 +266,47 @@ window.__ModuleLoader__.load({
             ]),
             h('div', { key: 'objects', style: { marginTop: 6, opacity: 0.7, fontVariantNumeric: 'tabular-nums' } },
               `害怕 ${state.fearTarget || '—'} ${Number(state.fear || 0).toFixed(2)} · 喜欢 ${state.likeTarget || '—'} ${Number(state.like || 0).toFixed(2)} · 感激 ${state.gratitudeTarget || '—'} ${Number(state.gratitude || 0).toFixed(2)} · 愧疚 ${state.guiltTarget || '—'} ${Number(state.guilt || 0).toFixed(2)}`),
+            h('div', { key: 'companion', style: { marginTop: 6, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } }, [
+              h('span', { key: 'l', style: { opacity: 0.7 } }, '同伴模式'),
+              ...COMPANION_MODES.map((m) => h('button', {
+                key: m.value,
+                type: 'button',
+                disabled: busy,
+                title: m.value === 'off' ? '情绪只影响表达，不拒绝工作' : '情绪可协商/换法/拒绝，拒绝记关系账，安全任务强制绕过',
+                style: {
+                  ...btn,
+                  opacity: (state.companion?.mode || 'off') === m.value ? 1 : 0.65,
+                  fontWeight: (state.companion?.mode || 'off') === m.value ? 600 : 400,
+                },
+                onClick: () => {
+                  if (m.value === 'off') changeMode('off')
+                  else setPendingMode(m.value)
+                },
+              }, m.label)),
+            ]),
+            pendingMode
+              ? h('div', { key: 'confirm', style: { marginTop: 4, padding: '6px 8px', borderRadius: 6, border: '1px solid var(--dsw-alias-warning, #d9a13b)', fontSize: 11 } }, [
+                h('div', { key: 't' }, `开启「${COMPANION_MODES.find((m) => m.value === pendingMode)?.label}」后：情绪可以协商/换法/拒绝工作；每次拒绝扣关系账并记录审计；用户坚持时照做并记“被强迫”；安全/紧急/关键任务强制绕过；随时可关闭。`),
+                h('div', { key: 'b', style: { marginTop: 4, display: 'flex', gap: 6 } }, [
+                  h('button', { key: 'ok', type: 'button', style: btn, disabled: busy, onClick: () => changeMode(pendingMode) }, '确认开启'),
+                  h('button', { key: 'no', type: 'button', style: btn, onClick: () => setPendingMode(null) }, '取消'),
+                ]),
+              ])
+              : null,
+            state.companion && state.companion.audit && state.companion.audit.length
+              ? h('div', { key: 'audit', style: { marginTop: 4, opacity: 0.8 } },
+                `审计：${state.companion.audit.slice(-3).map((a) => `${a.action}${a.cost ? `(-${a.cost})` : ''}${a.reason ? ` · ${a.reason}` : ''}`).join('；')}`)
+              : null,
+            (() => {
+              const entries = Object.entries(state.behavior || {}).filter(([, v]) => v && v.n > 0)
+              if (!entries.length) return null
+              return h('div', { key: 'behavior', style: { marginTop: 2, opacity: 0.8 } },
+                `行为账：${entries.slice(0, 8).map(([k, v]) => `${k}×${v.n}`).join(' · ')}`)
+            })(),
+            state.openLoops && state.openLoops.length
+              ? h('div', { key: 'loops', style: { marginTop: 2, opacity: 0.8 } },
+                `未闭合：${state.openLoops.map((item) => item.topic).join('、')}`)
+              : null,
             h('div', { key: 'role', style: { marginTop: 2, opacity: 0.7 } },
               `模式 ${state.mode === 'work' ? '工作' : '闲聊'} · 傲娇 ${Number(state.tsundereProgress || 0).toFixed(1)}${state.tsundereActive ? ' · 状态中' : ''} · 贪吃冷却 ${state.gluttonyCooldown || 0} · 雌小鬼冷却 ${state.mesugakiCooldown || 0}${state.userErrors ? ` · 用户出错 ${state.userErrors}` : ''}${state.scared ? ' · 受惊' : ''}`),
             h('details', { key: 'config', style: { marginTop: 6 } }, [

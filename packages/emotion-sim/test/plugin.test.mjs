@@ -68,6 +68,7 @@ test('Host 插件注册 feel、提示词和状态路由', async () => {
     const made = makeCtx()
     mod.apply(made.ctx)
     assert.ok(made.tools.has('feel'))
+    assert.ok(made.tools.has('gate'))
     assert.ok(made.sections.some((item) => item.name === 'endocrine:character'))
     assert.ok(made.sections.some((item) => item.name === 'endocrine:frame'))
     assert.ok(made.contexts.some((item) => item.name === 'endocrine:state'))
@@ -115,6 +116,16 @@ test('Host 插件注册 feel、提示词和状态路由', async () => {
     })
     assert.equal(config.status, 200)
     assert.equal(config.body.state.personality.lively.joyGain, 1.5)
+
+    const gateOff = await made.tools.get('gate').execute({ action: 'refuse', target: '甲', task: '总结', reason: '烦' })
+    assert.match(gateOff, /未开启/)
+
+    const companion = await request(made.handler, 'POST', { action: 'companion', mode: 'all' })
+    assert.equal(companion.status, 200)
+    assert.equal(companion.body.state.companion.mode, 'all')
+
+    const badMode = await request(made.handler, 'POST', { action: 'companion', mode: 'nope' })
+    assert.equal(badMode.status, 400)
 
     const unknown = await request(made.handler, 'POST', { action: 'nope' })
     assert.equal(unknown.status, 400)

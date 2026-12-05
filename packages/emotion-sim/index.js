@@ -15,8 +15,10 @@ import {
   applyEvent,
   createState,
   decayTo,
+  gateAction,
   migrate,
   renderContext,
+  setCompanionMode,
   snapshot,
 } from './model.mjs'
 import { processMessages, processToolError } from './auto.mjs'
@@ -278,6 +280,31 @@ export function apply(ctx) {
       },
     }))
 
+    ctx.tools.register(defineTool({
+      name: 'gate',
+      description: [
+        '同伴模式的工作门：当情绪允许拒绝时使用。action=negotiate 先协商 / rephrase 换一种输出 / refuse 拒绝并说明原因 / override 用户坚持后照做。',
+        '仅当同伴模式开启且情绪/关系/重复压力达到阈值时才能 negotiate/rephrase/refuse；安全、紧急、不可逆、关键任务必须直接执行，不要调用。',
+        '调用后关系账会被扣分（拒绝 -6，协商 -3，换法 -2，override -2），并写入审计。',
+      ].join(' '),
+      parameters: {
+        action: { type: 'string', enum: ['negotiate', 'rephrase', 'refuse', 'override'], required: true, description: '协商 / 换法 / 拒绝 / 用户坚持后照做' },
+        reason: { type: 'string', description: '必须给出原因（override 可省略）' },
+        task: { type: 'string', description: '当前任务的一句话描述' },
+        target: { type: 'string', description: '对象，默认用户' },
+        safety: { type: 'boolean', description: '是否安全/紧急/关键任务（true 强制绕过）' },
+      },
+      output: {
+        schema: { type: 'string' },
+        render: (_args, value) => [{ type: 'text', text: value }],
+      },
+      async execute(args) {
+        const result = gateAction(state, args)
+        saveState()
+        return result.message
+      },
+    }))
+
     ctx.effect(() => {
       const dispose = ctx.webServer.register({
         kind: 'exact',
@@ -310,6 +337,14 @@ export function apply(ctx) {
                 saveState()
                 return reply(200, { ok: true, state: snapshot(state) })
               }
+              if (action === 'companion') {
+                if (!setCompanionMode(state, String(payload.mode || 'off'))) {
+                  return reply(400, { ok: false, error: 'unknown mode' })
+                }
+                saveState()
+                return reply(200, { ok: true, state: snapshot(state) })
+              }
+
               const target = payload.target || state.last?.target || '当前对象'
               const presets = {
                 insult_malicious: { kind: 'insult', target, targetType: 'person', malicious: true, severity: 60, note: '面板打点' },

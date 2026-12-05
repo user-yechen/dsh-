@@ -1,6 +1,6 @@
 {
   "name": "dsh-emotion-sim",
-  "version": "0.11.3",
+  "version": "0.13.0",
   "type": "module",
   "description": "DSH 情感模拟插件：Host 自动从用户消息/工具结果提取事件，事件 → 评价 → 状态 → 表现/动作；0–100 强度、全局与按对象状态、工作/闲聊模式、傲娇进度条、可调性格参数。",
   "exports": {

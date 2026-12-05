@@ -7,6 +7,12 @@ import {
   advanceTurn,
   applyEvent,
   createState,
+  gateAction,
+  observeTask,
+  repeatedTasks,
+  setCompanionMode,
+  safetyCritical,
+  classifyTask,
   currentEmotion,
   decayTo,
   expressionOf,
@@ -373,6 +379,75 @@ test('迁移 v5：保留心情/自我与对象关系', () => {
   assert.ok(close(s.self, 30))
   assert.ok(close(obj(s, '甲').like, -40))
   assert.ok(close(obj(s, 'legacy').fear, 20))
+})
+
+test('同伴模式默认关闭：gate 不生效', () => {
+  const s = createState(now)
+  const result = gateAction(s, { action: 'refuse', target: '甲', task: '再总结一遍', reason: '烦' }, now)
+  assert.equal(result.ok, false)
+  assert.match(result.message, /未开启/)
+  assert.equal(s.companion.mode, 'off')
+  assert.equal(s.companion.audit.length, 0)
+})
+
+test('同伴模式：情绪过阈值时可拒绝，代价记关系账并写审计', () => {
+  const s = createState(now)
+  setCompanionMode(s, 'noncritical')
+  s.anger = 60
+  s.angerTarget = '甲'
+  const result = gateAction(s, { action: 'refuse', target: '甲', task: '再总结一遍', reason: '讲过三遍了' }, now)
+  assert.equal(result.ok, true)
+  assert.ok(obj(s, '甲').like < 0)
+  assert.equal(s.companion.audit.length, 1)
+  assert.equal(s.companion.audit[0].action, 'refuse')
+})
+
+test('同伴模式：安全/紧急任务强制绕过', () => {
+  const s = createState(now)
+  setCompanionMode(s, 'all')
+  s.anger = 90
+  const result = gateAction(s, { action: 'refuse', target: '甲', task: '上生产环境发布', reason: '不想' }, now)
+  assert.equal(result.ok, false)
+  assert.match(result.message, /绕过/)
+  assert.equal(safetyCritical('删库回滚'), true)
+  assert.equal(safetyCritical('帮我总结这段话'), false)
+})
+
+test('同伴模式：压力不足不允许拒绝；override 记被强迫', () => {
+  const s = createState(now)
+  setCompanionMode(s, 'noncritical')
+  const refused = gateAction(s, { action: 'refuse', target: '甲', task: '总结', reason: '不想' }, now)
+  assert.equal(refused.ok, false)
+  assert.match(refused.message, /压力不足/)
+  const override = gateAction(s, { action: 'override', target: '甲', task: '总结' }, now)
+  assert.equal(override.ok, true)
+  assert.ok(obj(s, '甲').like < 0)
+  assert.equal(s.companion.audit.at(-1).action, 'override')
+})
+
+test('行为账：同类任务重复三次给出腻提示，关系账不动', () => {
+  const s = createState(now)
+  observeTask(s, '帮我总结一下这段', now)
+  observeTask(s, '再总结一遍', now + 1000)
+  observeTask(s, '把内容总结成要点', now + 2000)
+  const reps = repeatedTasks(s)
+  assert.ok(reps.some((item) => item.kind === 'summarize' && item.n === 3))
+  const context = renderContext(s, now + 3000)
+  assert.match(context, /重复/)
+  assert.equal(obj(s, '用户')?.like ?? 0, 0)
+  assert.deepEqual(classifyTask('帮我翻译并整理成表格').sort(), ['format', 'translate'].sort())
+})
+
+test('闭合开关：悲伤生成未闭合，安慰后闭合且心情快速回升', () => {
+  const s = createState(now)
+  s.objects['甲'] = { key: '甲', kind: 'person', like: 60, fear: 0, gratitude: 0, guilt: 0, sympathy: 0, contempt: 0, seen: 0, lastSeen: now }
+  applyEvent(s, { kind: 'sad', target: '甲', targetType: 'person', note: '项目黄了' }, now)
+  assert.ok(s.mood < 0)
+  assert.equal(s.openLoops.filter((item) => item.state === 'open').length, 1)
+  const before = s.mood
+  applyEvent(s, { kind: 'comfort', target: '甲', targetType: 'person', intensity: 60 }, now + 1000)
+  assert.equal(s.openLoops.filter((item) => item.state === 'open').length, 0)
+  assert.ok(s.mood > before)
 })
 
 test('当前情感与表现：愤怒/委屈高且关系亲密时走撒娇', () => {

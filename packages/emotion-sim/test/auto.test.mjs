@@ -63,3 +63,10 @@ test('processMessages 只处理 user 消息', () => {
   ], now)
   assert.equal(s.events, 1)
 })
+
+test('自动任务账：同类请求重复计数', () => {
+  const s2 = createState(now)
+  processMessages(s2, [{ role: 'user', content: '帮我总结一下' }], now)
+  processMessages(s2, [{ role: 'user', content: '再总结一次' }], now + 1000)
+  assert.equal(s2.behavior.summarize.n, 2)
+})

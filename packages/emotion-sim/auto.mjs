@@ -3,7 +3,7 @@
  * 这是主链路；feel 只作为高歧义场景的补充。
  */
 
-import { applyEvent, classifyMode, setMode } from './model.mjs'
+import { applyEvent, classifyMode, observeTask, setMode } from './model.mjs'
 
 const INSULT = /(笨|傻|垃圾|废物|讨厌|闭嘴|滚|烦死|蠢|没用的东西|错得离谱|你不行)/i
 const APOLOGY = /(对不起|抱歉|我错了|不好意思|是我没做好)/i
@@ -132,6 +132,8 @@ export function processMessages(state, messages, now = Date.now()) {
     .filter((message) => !message?.role || message.role === 'user')
   const last = users[users.length - 1]
   if (!last) return []
-  const result = processUserText(state, textOf(last), now)
+  const text = textOf(last)
+  const result = processUserText(state, text, now)
+  observeTask(state, text, now)
   return result ? [result] : []
 }
