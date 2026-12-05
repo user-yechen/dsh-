@@ -4,16 +4,22 @@ import { test } from 'node:test'
 import {
   CONTEXT_LIMIT,
   DOC_MARKER,
+  LOGIC_MARKER,
+  buildTrace,
   cleanSummary,
   evictBySource,
   evictEntries,
+  evictLogicBySource,
   localTime,
+  logicDocPathFor,
   makeEntry,
   memoryContext,
   mergeEntry,
+  normalizeLogicEntry,
   parseDoc,
   parseTime,
   renderDoc,
+  renderLogicDoc,
   sameEvent,
   statusText,
 } from '../core.mjs'
@@ -165,4 +171,71 @@ test('cleanSummary 遮蔽常见密钥', () => {
   assert.ok(!text.includes('sk-abcdefgh12345678'))
   assert.ok(!text.includes('npm_abcdefgh12345678'))
   assert.ok(text.includes('[已隐藏]'))
+})
+
+test('logicDocPathFor 与概要文档同目录', () => {
+  assert.equal(logicDocPathFor('C:/notes/记忆.md'), 'C:\\notes\\逻辑链路.md')
+  assert.equal(logicDocPathFor(''), '')
+})
+
+test('normalizeLogicEntry 清理步骤、限制 8 条', () => {
+  const entry = normalizeLogicEntry({
+    goal: '  目标 | A  ',
+    steps: Array.from({ length: 12 }, (_, index) => `步骤 ${index}`),
+    result: '结论',
+    source: 'session-a',
+    at: '2026-12-05T10:00:00.000Z',
+  })
+  assert.equal(entry.goal, '目标 | A')
+  assert.equal(entry.steps.length, 8)
+  assert.equal(entry.result, '结论')
+  assert.equal(entry.source, 'session-a')
+  assert.equal(entry.at, '2026-12-05T10:00:00.000Z')
+})
+
+test('renderLogicDoc 按会话分组、按时间排序、转义竖线', () => {
+  const entries = [
+    normalizeLogicEntry({ goal: '后发生的事', source: 'session-b', at: '2026-12-05T12:00:00.000Z' }),
+    normalizeLogicEntry({ goal: '先发生的事 | 带竖线', source: 'session-a', at: '2026-12-05T11:00:00.000Z' }),
+  ]
+  const doc = renderLogicDoc(entries)
+  assert.ok(doc.includes(LOGIC_MARKER))
+  assert.match(doc, /## 会话 session-b/)
+  assert.match(doc, /## 会话 session-a/)
+  assert.ok(doc.includes('带竖线'))
+  assert.ok(doc.includes('\\|'))
+})
+
+test('evictLogicBySource 每个会话最多 100 条', () => {
+  const entries = []
+  for (let i = 0; i < 102; i += 1) {
+    entries.push(normalizeLogicEntry({
+      goal: `A-${i}`,
+      source: 'session-a',
+      at: new Date(Date.UTC(2026, 11, 1, 0, i)).toISOString(),
+    }))
+  }
+  entries.push(normalizeLogicEntry({ goal: 'B-1', source: 'session-b', at: '2026-12-05T00:00:00.000Z' }))
+  const removed = evictLogicBySource(entries, 100)
+  assert.equal(removed.length, 2)
+  assert.equal(entries.filter((entry) => entry.source === 'session-a').length, 100)
+  assert.equal(entries.filter((entry) => entry.source === 'session-b').length, 1)
+})
+
+test('buildTrace 按会话 + 时间戳配对概要，超出窗口不配对', () => {
+  const summaries = [
+    makeEntry({ event: '缓存方案', summary: '决定加缓存', source: 'session-a', at: '2026-12-05T10:00:00.000Z' }),
+    makeEntry({ event: '别的会话', summary: '无关', source: 'session-b', at: '2026-12-05T10:00:00.000Z' }),
+  ]
+  const logicEntries = [
+    normalizeLogicEntry({ goal: '要不要加缓存', source: 'session-a', at: '2026-12-05T10:05:00.000Z' }),
+    normalizeLogicEntry({ goal: '很久之前的事', source: 'session-a', at: '2026-12-05T08:00:00.000Z' }),
+  ]
+  const { items, total } = buildTrace(summaries, logicEntries, { source: 'session-a' })
+  assert.equal(total, 2)
+  const paired = items.find((item) => item.kind === 'logic' && item.logic.goal === '要不要加缓存')
+  assert.equal(paired.summary.event, '缓存方案')
+  const unpaired = items.find((item) => item.kind === 'logic' && item.logic.goal === '很久之前的事')
+  assert.equal(unpaired.summary, null)
+  assert.ok(items.every((item) => !item.summary || item.summary.source === 'session-a'))
 })

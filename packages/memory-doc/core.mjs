@@ -1,9 +1,14 @@
 import { randomUUID } from 'node:crypto'
+import { dirname, join } from 'node:path'
 
 export const DOC_MARKER = '<!-- dsh-memory-doc:generated -->'
+export const LOGIC_MARKER = '<!-- dsh-memory-doc:logic -->'
 export const MAX_ENTRIES = 100
 export const MAX_PER_SOURCE = 100
 export const CONTEXT_LIMIT = 60
+export const MAX_LOGIC_PER_SOURCE = 100
+export const LOGIC_STEPS_MAX = 8
+export const LOGIC_WINDOW_MS = 15 * 60 * 1000
 
 export const KINDS = ['work', 'chat', 'life', 'other']
 export const KIND_LABEL = { work: '工作', chat: '闲聊', life: '生活', other: '其他' }
@@ -373,4 +378,132 @@ export function statusText(entries, { docPath = '', loaded = false, declined = f
   const current = source ? entries.filter((entry) => entry.source === source).length : list.length
   const count = source ? `共 ${list.length} 条（本会话 ${current} 条）` : `共 ${list.length} 条`
   return `【记忆状态】文档：${docPath}；${count}；最近更新：${localTime(list[0].updatedAt)}；本次会话：${session}。`
+}
+
+/** 逻辑链路文档与概要文档放在同一目录。 */
+export function logicDocPathFor(docPath) {
+  const text = String(docPath || '').trim()
+  if (!text) return ''
+  return join(dirname(text), '逻辑链路.md')
+}
+
+export function normalizeLogicEntry(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const goal = cleanText(raw.goal || raw.event || '', 200)
+  if (!goal) return null
+  const rawSteps = Array.isArray(raw.steps) ? raw.steps : raw.steps ? [raw.steps] : []
+  const steps = rawSteps.map((step) => cleanText(step, 240)).filter(Boolean).slice(0, LOGIC_STEPS_MAX)
+  const result = cleanText(raw.result || raw.summary || '', 240)
+  const at = parseTime(raw.at) || isoNow()
+  return {
+    id: typeof raw.id === 'string' && raw.id ? raw.id : randomUUID(),
+    source: cleanText(raw.source, 120),
+    goal,
+    steps,
+    result,
+    at,
+  }
+}
+
+export function sortLogicEntries(entries) {
+  return [...entries].sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0))
+}
+
+export function renderLogicDoc(entries, { maxPerSource = MAX_LOGIC_PER_SOURCE } = {}) {
+  const list = sortLogicEntries(entries)
+  const groups = new Map()
+  for (const entry of list) {
+    const key = entry.source || '旧记录'
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(entry)
+  }
+  const latestOf = (items) => items.reduce((max, item) => Math.max(max, Date.parse(item.at) || 0), 0)
+  const ordered = [...groups.entries()].sort((a, b) => latestOf(b[1]) - latestOf(a[1]))
+  const lines = [
+    '# 逻辑链路',
+    '',
+    `> 由 dsh-memory-doc 维护。只记录会话里的思路链路，不记录完整对话；每个会话最多 ${maxPerSource} 条。`,
+    '> 文档按会话分组、按时间排序；由插件重建，请只读。',
+    '',
+    LOGIC_MARKER,
+    '',
+  ]
+  if (list.length === 0) {
+    lines.push('（暂无记录）')
+  } else {
+    for (const [source, items] of ordered) {
+      lines.push(`## 会话 ${source}（${items.length} 条）`, '')
+      lines.push('| 时间 | 目标 | 逻辑步骤 | 结论 |')
+      lines.push('|---|---|---|---|')
+      for (const entry of items) {
+        const steps = entry.steps.filter(Boolean).join(' → ')
+        lines.push(`| ${localTime(entry.at)} | ${escapeCell(entry.goal)} | ${escapeCell(steps)} | ${escapeCell(entry.result)} |`)
+      }
+      lines.push('')
+    }
+  }
+  lines.push(`共 ${list.length} 条。最后更新：${localTime(list.length ? list[list.length - 1].at : isoNow())}`)
+  return `${lines.join('\n')}\n`
+}
+
+export function evictLogicBySource(entries, maxPerSource = MAX_LOGIC_PER_SOURCE) {
+  const removed = []
+  const groups = new Map()
+  for (const entry of entries) {
+    const key = entry.source || ''
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(entry)
+  }
+  for (const group of groups.values()) {
+    if (group.length <= maxPerSource) continue
+    const ordered = [...group].sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0))
+    const excess = group.length - maxPerSource
+    for (let index = 0; index < excess; index += 1) {
+      const oldest = ordered[index]
+      const position = entries.findIndex((entry) => entry.id === oldest.id)
+      if (position >= 0) {
+        entries.splice(position, 1)
+        removed.push(oldest)
+      }
+    }
+  }
+  return removed
+}
+
+/**
+ * 按「会话 + 时间戳」把概要条目和逻辑链路条目配对，用于对话溯源。
+ * 每条逻辑链路找同会话里时间最近的一条概要（默认 15 分钟内），配对后一起返回。
+ */
+export function buildTrace(summaries, logicEntries, { source = '', since = null, until = null, limit = 20, windowMs = LOGIC_WINDOW_MS } = {}) {
+  const sinceMs = since ? Date.parse(since) : null
+  const untilMs = until ? Date.parse(until) : null
+  const inRange = (value) => {
+    const ms = Date.parse(value)
+    if (!Number.isFinite(ms)) return false
+    if (sinceMs !== null && ms < sinceMs) return false
+    if (untilMs !== null && ms > untilMs) return false
+    return true
+  }
+  const sums = (summaries || []).filter((entry) => (!source || entry.source === source) && inRange(entry.updatedAt || entry.at))
+  const logs = (logicEntries || []).filter((entry) => (!source || entry.source === source) && inRange(entry.at))
+  const used = new Set()
+  const items = []
+  for (const log of logs) {
+    let best = null
+    for (const sum of sums) {
+      if ((sum.source || '') !== (log.source || '')) continue
+      const delta = Math.abs((Date.parse(sum.updatedAt || sum.at) || 0) - (Date.parse(log.at) || 0))
+      if (delta <= windowMs && (!best || delta < best.delta)) best = { sum, delta }
+    }
+    if (best) used.add(best.sum.id)
+    items.push({ kind: 'logic', at: log.at, logic: log, summary: best?.sum || null })
+  }
+  for (const sum of sums) {
+    if (used.has(sum.id)) continue
+    items.push({ kind: 'summary', at: sum.updatedAt || sum.at, summary: sum })
+  }
+  items.sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0))
+  const total = items.length
+  const sliced = limit > 0 ? items.slice(-limit) : items
+  return { items: sliced, total }
 }

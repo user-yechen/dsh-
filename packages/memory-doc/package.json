@@ -1,13 +1,14 @@
 {
   "name": "dsh-memory-doc",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
-  "description": "DSH 长期记忆插件：把工作与日常闲聊整理成一份带时间戳和来源会话的 Markdown 文档，新会话按需读取；同一事件合并，每个会话最多 100 条。",
+  "description": "DSH 长期记忆插件：把工作与日常闲聊整理成一份带时间戳和来源会话的 Markdown 文档，新会话按需读取；同一事件合并，每个会话最多 100 条。可选逻辑链路记忆，按会话和时间戳记录思路，用于对话溯源。",
   "scripts": {
     "test": "node --test"
   },
   "exports": {
     ".": "./index.js",
+    "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
@@ -15,6 +16,7 @@
   "files": [
     "index.js",
     "core.mjs",
+    "client.js",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
@@ -24,6 +26,12 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots"
+      ]
     }
   },
   "engines": {

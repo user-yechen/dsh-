@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Memory Document",
-    "description": "Turn work and everyday chats into a timestamped Markdown memory with source sessions; merge the same event, keep at most 100 entries per session, and load on demand in a new session."
+    "description": "Turn work and everyday chats into a timestamped Markdown memory with source sessions; merge the same event, keep at most 100 entries per session, and load on demand in a new session. Optional logic-chain memory records reasoning by session and timestamp for tracing."
   }
 }

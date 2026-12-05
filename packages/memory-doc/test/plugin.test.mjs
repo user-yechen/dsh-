@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -8,6 +8,7 @@ function mockContext() {
   const state = {
     tools: new Map(),
     listeners: new Map(),
+    routes: [],
     sections: [],
     contexts: [],
   }
@@ -53,7 +54,14 @@ function mockContext() {
       return factory()
     },
     logger: { warn() {} },
-    webServer: { port: 0, protocol: 'http:' },
+    webServer: {
+      port: 12345,
+      protocol: 'http:',
+      register(route) {
+        state.routes.push(route)
+        return () => {}
+      },
+    },
   }
   return { ctx, state, sessions }
 }
@@ -72,6 +80,27 @@ function execFor(agentId, turn = 1) {
 
 function tableRows(doc) {
   return doc.split(/\r?\n/).filter((line) => line.startsWith('|') && !line.includes('---') && !line.includes('更新时间'))
+}
+
+async function invoke(route, method, body) {
+  const req = {
+    method,
+    async *[Symbol.asyncIterator]() {
+      if (body !== undefined) yield Buffer.from(JSON.stringify(body))
+    },
+  }
+  let status = 0
+  let payload = null
+  const res = {
+    writeHead(value) {
+      status = value
+    },
+    end(value) {
+      payload = JSON.parse(value)
+    },
+  }
+  await route.handler(req, res)
+  return { status, body: payload }
 }
 
 test('注册提示词和工具，且不再注册轮次提醒', async () => {
@@ -259,6 +288,88 @@ test('memory_status 返回路径、条数和会话状态', async () => {
   const filled = await status.execute({}, execFor('session-s'))
   assert.match(filled, /共 1 条/)
   assert.match(filled, /未加载/)
+})
+
+test('逻辑记忆默认关闭，memory_logic 拒绝写入', async () => {
+  const { state, home } = await freshPlugin('logic-off')
+  const result = await state.tools.get('memory_logic').execute({
+    goal: '要不要加缓存',
+    steps: ['先看数据量'],
+    result: '加',
+  }, execFor('session-logic-off'))
+  assert.match(result, /未开启/)
+  assert.ok(!existsSync(join(home, 'memory-doc', '逻辑链路.md')))
+  const status = await state.tools.get('memory_status').execute({}, execFor('session-logic-off'))
+  assert.match(status, /逻辑记忆】关/)
+})
+
+test('开启逻辑记忆：独立文档、按会话分组、可溯源配对', async () => {
+  const { state, home } = await freshPlugin('logic-on')
+  const config = state.tools.get('memory_config')
+  const on = await config.execute({ logicMemory: 'on' })
+  assert.match(on, /已开启/)
+  const logicDoc = join(home, 'memory-doc', '逻辑链路.md')
+  assert.ok(readFileSync(logicDoc, 'utf8').includes('dsh-memory-doc:logic'))
+
+  const now = new Date().toISOString()
+  await state.tools.get('memory_record').execute({
+    event: '缓存方案',
+    summary: '决定加二级缓存',
+    at: now,
+  }, execFor('session-logic'))
+  const rec = await state.tools.get('memory_logic').execute({
+    goal: '接口慢要不要加缓存',
+    steps: ['先测 P95', '内存足够就加本地缓存'],
+    result: '加本地缓存',
+    at: now,
+  }, execFor('session-logic'))
+  assert.match(rec, /已记录逻辑链路/)
+
+  const doc = readFileSync(logicDoc, 'utf8')
+  assert.match(doc, /## 会话 session-logic/)
+  assert.ok(doc.includes('接口慢要不要加缓存'))
+  assert.ok(doc.includes('加本地缓存'))
+
+  await state.tools.get('memory_logic').execute({ goal: '换不换框架', at: now }, execFor('session-other'))
+  const doc2 = readFileSync(logicDoc, 'utf8')
+  assert.match(doc2, /## 会话 session-other/)
+
+  const trace = await state.tools.get('memory_trace').execute({ source: 'session-logic' }, execFor('session-logic'))
+  assert.match(trace, /逻辑：接口慢要不要加缓存/)
+  assert.match(trace, /对应概要：缓存方案/)
+
+  const other = await state.tools.get('memory_trace').execute({ source: 'session-other' }, execFor('session-logic'))
+  assert.ok(!other.includes('接口慢要不要加缓存'))
+})
+
+test('逻辑链路拒绝隐私；关闭后不再写入但文档保留', async () => {
+  const { state, home } = await freshPlugin('logic-privacy')
+  const logic = state.tools.get('memory_logic')
+  await state.tools.get('memory_config').execute({ logicMemory: 'on' })
+  const rejected = await logic.execute({ goal: '邮箱 a@b.com' }, execFor('session-privacy'))
+  assert.match(rejected, /隐私内容/)
+
+  await state.tools.get('memory_config').execute({ logicMemory: 'off' })
+  const blocked = await logic.execute({ goal: '关闭后不应写入' }, execFor('session-privacy'))
+  assert.match(blocked, /未开启/)
+  const doc = readFileSync(join(home, 'memory-doc', '逻辑链路.md'), 'utf8')
+  assert.ok(!doc.includes('关闭后不应写入'))
+})
+
+test('Web 路由返回状态，并可切换逻辑记忆', async () => {
+  const { state } = await freshPlugin('route')
+  const route = state.routes.find((item) => item.path === '/dsh-memory-doc')
+  assert.ok(route)
+  const got = await invoke(route, 'GET')
+  assert.equal(got.body.ok, true)
+  assert.equal(got.body.state.logicEnabled, false)
+
+  const on = await invoke(route, 'POST', { action: 'logic', enabled: true })
+  assert.equal(on.body.ok, true)
+  assert.equal(on.body.state.logicEnabled, true)
+
+  const off = await invoke(route, 'POST', { action: 'logic', enabled: false })
+  assert.equal(off.body.state.logicEnabled, false)
 })
 
 function userEvent(text, sourceKind = 'web') {
