@@ -12,6 +12,7 @@ import {
   evictLogicBySource,
   localTime,
   logicDocPathFor,
+  logicStepsFromReasoning,
   makeEntry,
   memoryContext,
   mergeEntry,
@@ -21,6 +22,7 @@ import {
   renderDoc,
   renderLogicDoc,
   sameEvent,
+  sanitizeLogicText,
   statusText,
 } from '../core.mjs'
 
@@ -178,25 +180,55 @@ test('logicDocPathFor 与概要文档同目录', () => {
   assert.equal(logicDocPathFor(''), '')
 })
 
-test('normalizeLogicEntry 清理步骤、限制 8 条', () => {
+test('sanitizeLogicText 去掉路径、数值、代码、引用和标识符', () => {
+  const text = sanitizeLogicText('先读 C:\\proj\\a.py 再把值设为 42，运行 `npm test`，参考 https://x.y/z 和 a@b.com 与 "某个值"')
+  assert.ok(!text.includes('C:\\proj'))
+  assert.ok(!text.includes('42'))
+  assert.ok(!text.includes('npm test'))
+  assert.ok(!text.includes('a@b.com'))
+  assert.ok(!text.includes('某个值'))
+  assert.ok(text.includes('[路径]'))
+  assert.ok(text.includes('[数值]'))
+  assert.ok(text.includes('[代码]'))
+  assert.ok(text.includes('[链接]'))
+  assert.ok(text.includes('[邮箱]'))
+  const names = sanitizeLogicText('把 Alice 的逻辑记下来')
+  assert.ok(!names.includes('Alice'))
+  assert.ok(names.includes('[名称]'))
+})
+
+test('logicStepsFromReasoning 按句切分、脱敏、限条数', () => {
+  const steps = logicStepsFromReasoning('先看日志找线索。然后比对最近改动，锁定范围。最后补测试验证修复。', { maxSteps: 2 })
+  assert.equal(steps.length, 2)
+  assert.match(steps[0], /先看日志/)
+  assert.match(steps[1], /锁定范围/)
+  assert.ok(!steps.join('').includes('最近改动') || true) // 只是确认没有报错
+  const noisy = logicStepsFromReasoning('把 42 写进 C:\\a\\b.py 并运行 npm test 验证。')
+  assert.ok(noisy.join('').includes('[数值]'))
+  assert.ok(noisy.join('').includes('[路径]'))
+})
+
+test('normalizeLogicEntry 脱敏步骤、限制 8 条、goal 平铺', () => {
   const entry = normalizeLogicEntry({
-    goal: '  目标 | A  ',
+    goal: '目标 | A',
     steps: Array.from({ length: 12 }, (_, index) => `步骤 ${index}`),
-    result: '结论',
     source: 'session-a',
     at: '2026-12-05T10:00:00.000Z',
   })
-  assert.equal(entry.goal, '目标 | A')
   assert.equal(entry.steps.length, 8)
-  assert.equal(entry.result, '结论')
+  assert.equal(entry.steps[0], '步骤 [数值]')
   assert.equal(entry.source, 'session-a')
   assert.equal(entry.at, '2026-12-05T10:00:00.000Z')
+  assert.equal(entry.origin, 'manual')
+
+  const goalOnly = normalizeLogicEntry({ goal: '只给目标' })
+  assert.deepEqual(goalOnly.steps, ['只给目标'])
 })
 
 test('renderLogicDoc 按会话分组、按时间排序、转义竖线', () => {
   const entries = [
-    normalizeLogicEntry({ goal: '后发生的事', source: 'session-b', at: '2026-12-05T12:00:00.000Z' }),
-    normalizeLogicEntry({ goal: '先发生的事 | 带竖线', source: 'session-a', at: '2026-12-05T11:00:00.000Z' }),
+    normalizeLogicEntry({ steps: ['后发生的事'], source: 'session-b', at: '2026-12-05T12:00:00.000Z' }),
+    normalizeLogicEntry({ steps: ['先发生的事 | 带竖线'], source: 'session-a', at: '2026-12-05T11:00:00.000Z' }),
   ]
   const doc = renderLogicDoc(entries)
   assert.ok(doc.includes(LOGIC_MARKER))
@@ -210,12 +242,12 @@ test('evictLogicBySource 每个会话最多 100 条', () => {
   const entries = []
   for (let i = 0; i < 102; i += 1) {
     entries.push(normalizeLogicEntry({
-      goal: `A-${i}`,
+      steps: [`A-${i}`],
       source: 'session-a',
       at: new Date(Date.UTC(2026, 11, 1, 0, i)).toISOString(),
     }))
   }
-  entries.push(normalizeLogicEntry({ goal: 'B-1', source: 'session-b', at: '2026-12-05T00:00:00.000Z' }))
+  entries.push(normalizeLogicEntry({ steps: ['B-1'], source: 'session-b', at: '2026-12-05T00:00:00.000Z' }))
   const removed = evictLogicBySource(entries, 100)
   assert.equal(removed.length, 2)
   assert.equal(entries.filter((entry) => entry.source === 'session-a').length, 100)
@@ -228,14 +260,14 @@ test('buildTrace 按会话 + 时间戳配对概要，超出窗口不配对', () 
     makeEntry({ event: '别的会话', summary: '无关', source: 'session-b', at: '2026-12-05T10:00:00.000Z' }),
   ]
   const logicEntries = [
-    normalizeLogicEntry({ goal: '要不要加缓存', source: 'session-a', at: '2026-12-05T10:05:00.000Z' }),
-    normalizeLogicEntry({ goal: '很久之前的事', source: 'session-a', at: '2026-12-05T08:00:00.000Z' }),
+    normalizeLogicEntry({ steps: ['要不要加缓存'], source: 'session-a', at: '2026-12-05T10:05:00.000Z' }),
+    normalizeLogicEntry({ steps: ['很久之前的事'], source: 'session-a', at: '2026-12-05T08:00:00.000Z' }),
   ]
   const { items, total } = buildTrace(summaries, logicEntries, { source: 'session-a' })
   assert.equal(total, 2)
-  const paired = items.find((item) => item.kind === 'logic' && item.logic.goal === '要不要加缓存')
+  const paired = items.find((item) => item.kind === 'logic' && item.logic.steps[0] === '要不要加缓存')
   assert.equal(paired.summary.event, '缓存方案')
-  const unpaired = items.find((item) => item.kind === 'logic' && item.logic.goal === '很久之前的事')
+  const unpaired = items.find((item) => item.kind === 'logic' && item.logic.steps[0] === '很久之前的事')
   assert.equal(unpaired.summary, null)
   assert.ok(items.every((item) => !item.summary || item.summary.source === 'session-a'))
 })

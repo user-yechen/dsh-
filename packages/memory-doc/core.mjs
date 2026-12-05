@@ -387,20 +387,70 @@ export function logicDocPathFor(docPath) {
   return join(dirname(text), '逻辑链路.md')
 }
 
+const LOGIC_WORDS = new Set([
+  'The', 'This', 'That', 'These', 'There', 'Then', 'Than', 'First', 'Finally', 'Next', 'Now',
+  'But', 'And', 'Or', 'If', 'When', 'While', 'After', 'Before', 'Because', 'Since', 'So', 'Also',
+  'Only', 'Just', 'Use', 'Add', 'Check', 'Run', 'Test', 'Read', 'Write', 'Find', 'Make', 'Keep',
+  'Move', 'Copy', 'Open', 'Close', 'Update', 'Remove', 'Replace', 'Fix', 'Verify', 'Confirm',
+  'Compare', 'Choose', 'Try', 'Start', 'Stop', 'Wait', 'Need', 'Should', 'Can', 'Will', 'Would',
+  'Could', 'Must', 'Is', 'Are', 'Was', 'Were', 'Be', 'Been', 'It', 'Its', 'We', 'You', 'They',
+  'He', 'She', 'I', 'In', 'On', 'For', 'To', 'Of', 'With', 'From', 'By', 'As', 'At', 'Do', 'Not',
+])
+
+/** 逻辑链路只保留「怎么做」的概括：去掉路径、数值、代码、引用和标识符等实际值。 */
+export function sanitizeLogicText(value, max = 240) {
+  let text = String(value ?? '')
+  text = text.replace(/```[\s\S]*?```/g, ' [代码] ')
+  text = text.replace(/`[^`]*`/g, ' [代码] ')
+  text = text.replace(/https?:\/\/[^\s，。；;）)]+/gi, ' [链接] ')
+  text = text.replace(/[A-Za-z]:\\[^\s，。；;）)]+/g, ' [路径] ')
+  text = text.replace(/(?:^|[\s(（])(?:\.{0,2}[\\/])[^\s，。；;）)]+/g, ' [路径] ')
+  text = text.replace(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g, ' [邮箱] ')
+  text = text.replace(/\b(?:sk|npm|ghp|xox)[-_][A-Za-z0-9_-]{8,}\b/g, ' [密钥] ')
+  text = text.replace(/\b\d+(?:\.\d+)?\b/g, ' [数值] ')
+  text = text.replace(/[“"'][^“”"']{1,80}[”"']/g, ' [内容] ')
+  // 命令及其参数（npm test、git push origin main 等）只保留“执行命令”这一层
+  text = text.replace(/\b(?:npm|pnpm|yarn|node|npx|git|python|pip|cargo|go|docker|curl|wget|ssh|scp|powershell|pwsh|cmd|bash|sh)\b[^\s，。；;）)]*/gi, ' [命令] ')
+  // 带数字/下划线/点/连字符的 ASCII 标识符（文件名、函数名、版本号等）
+  text = text.replace(/\b[A-Za-z_][\w.-]*[0-9_.-][\w.-]*\b/g, ' [标识] ')
+  // 英文专有名词（人名/产品名）替换成占位；常见逻辑词保留
+  text = text.replace(/\b[A-Z][a-z]{2,}\b/g, (word) => (LOGIC_WORDS.has(word) ? word : ' [名称] '))
+  text = text.replace(/\s+/g, ' ').trim()
+  if (text.length > max) text = `${text.slice(0, Math.max(1, max - 1)).trimEnd()}…`
+  return text
+}
+
+/** 从一段推理文本里抽「怎么做」的步骤：按句切分、脱敏、去重、限条数。 */
+export function logicStepsFromReasoning(value, { maxSteps = 6 } = {}) {
+  const seen = new Set()
+  const steps = []
+  const parts = String(value || '')
+    .split(/(?<=[。！？!?；;])|\n+/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+  for (const part of parts) {
+    const clean = sanitizeLogicText(part, 200)
+    if (!clean || clean.length < 4) continue
+    if (/^[\[（(]?(?:代码|路径|链接|邮箱|密钥|数值|内容|标识)[\]）)]?$/.test(clean)) continue
+    if (seen.has(clean)) continue
+    seen.add(clean)
+    steps.push(clean)
+    if (steps.length >= maxSteps) break
+  }
+  return steps
+}
+
 export function normalizeLogicEntry(raw) {
   if (!raw || typeof raw !== 'object') return null
-  const goal = cleanText(raw.goal || raw.event || '', 200)
-  if (!goal) return null
-  const rawSteps = Array.isArray(raw.steps) ? raw.steps : raw.steps ? [raw.steps] : []
-  const steps = rawSteps.map((step) => cleanText(step, 240)).filter(Boolean).slice(0, LOGIC_STEPS_MAX)
-  const result = cleanText(raw.result || raw.summary || '', 240)
+  const rawSteps = Array.isArray(raw.steps) ? raw.steps : raw.steps ? [raw.steps] : raw.goal ? [raw.goal] : []
+  const steps = rawSteps.map((step) => sanitizeLogicText(step, 240)).filter(Boolean).slice(0, LOGIC_STEPS_MAX)
+  if (steps.length === 0) return null
   const at = parseTime(raw.at) || isoNow()
   return {
     id: typeof raw.id === 'string' && raw.id ? raw.id : randomUUID(),
     source: cleanText(raw.source, 120),
-    goal,
     steps,
-    result,
+    origin: raw.origin === 'auto' ? 'auto' : 'manual',
     at,
   }
 }
@@ -433,11 +483,11 @@ export function renderLogicDoc(entries, { maxPerSource = MAX_LOGIC_PER_SOURCE } 
   } else {
     for (const [source, items] of ordered) {
       lines.push(`## 会话 ${source}（${items.length} 条）`, '')
-      lines.push('| 时间 | 目标 | 逻辑步骤 | 结论 |')
-      lines.push('|---|---|---|---|')
+      lines.push('| 时间 | 逻辑链路（怎么做） |')
+      lines.push('|---|---|')
       for (const entry of items) {
         const steps = entry.steps.filter(Boolean).join(' → ')
-        lines.push(`| ${localTime(entry.at)} | ${escapeCell(entry.goal)} | ${escapeCell(steps)} | ${escapeCell(entry.result)} |`)
+        lines.push(`| ${localTime(entry.at)} | ${escapeCell(steps)} |`)
       }
       lines.push('')
     }

@@ -342,18 +342,50 @@ test('开启逻辑记忆：独立文档、按会话分组、可溯源配对', as
   assert.ok(!other.includes('接口慢要不要加缓存'))
 })
 
-test('逻辑链路拒绝隐私；关闭后不再写入但文档保留', async () => {
+test('逻辑链路写入前脱敏隐私；关闭后不再写入但文档保留', async () => {
   const { state, home } = await freshPlugin('logic-privacy')
   const logic = state.tools.get('memory_logic')
   await state.tools.get('memory_config').execute({ logicMemory: 'on' })
-  const rejected = await logic.execute({ goal: '邮箱 a@b.com' }, execFor('session-privacy'))
-  assert.match(rejected, /隐私内容/)
+  const recorded = await logic.execute({ goal: '邮箱 a@b.com' }, execFor('session-privacy'))
+  assert.match(recorded, /已记录逻辑链路/)
+  const doc = readFileSync(join(home, 'memory-doc', '逻辑链路.md'), 'utf8')
+  assert.ok(!doc.includes('a@b.com'))
+  assert.ok(doc.includes('[邮箱]'))
 
   await state.tools.get('memory_config').execute({ logicMemory: 'off' })
   const blocked = await logic.execute({ goal: '关闭后不应写入' }, execFor('session-privacy'))
   assert.match(blocked, /未开启/)
+  const doc2 = readFileSync(join(home, 'memory-doc', '逻辑链路.md'), 'utf8')
+  assert.ok(!doc2.includes('关闭后不应写入'))
+})
+
+test('自动捕获推理链路，且不写入路径、数值、命令等实际值', async () => {
+  const { state, home } = await freshPlugin('logic-auto')
+  await state.tools.get('memory_config').execute({ logicMemory: 'on' })
+  const listener = state.listeners.get('session/event')[0]
+  assert.ok(listener)
+  listener(
+    { id: 'session-auto', header: { meta: {} } },
+    {
+      type: 'assistant/message',
+      time: Date.now(),
+      data: {
+        message: {
+          role: 'assistant',
+          content: [{ type: 'reasoning', text: '先读取 C:\\proj\\a.py，再把值改成 42，运行 npm test 验证，最后更新文档。' }],
+        },
+      },
+    },
+  )
+  await new Promise((resolve) => setTimeout(resolve, 80))
   const doc = readFileSync(join(home, 'memory-doc', '逻辑链路.md'), 'utf8')
-  assert.ok(!doc.includes('关闭后不应写入'))
+  assert.match(doc, /## 会话 session-auto/)
+  assert.ok(doc.includes('[路径]'))
+  assert.ok(doc.includes('[数值]'))
+  assert.ok(doc.includes('[命令]'))
+  assert.ok(!doc.includes('C:\\proj'))
+  assert.ok(!doc.includes('42'))
+  assert.ok(!doc.includes('npm test'))
 })
 
 test('Web 路由返回状态，并可切换逻辑记忆', async () => {
